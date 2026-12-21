@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+.claude/settings.local.json
+submission.txt
+.DS_Store
