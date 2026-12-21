@@ -1,0 +1,49 @@
+# Decisions
+
+One line per decision, newest last.
+
+| # | Decision | Chose | Rejected | Why |
+|---|---|---|---|---|
+| 1 | `If-Match` on grant changes | Grants use PUT (sets the role, repeatable) and DELETE without `If-Match`; the last-owner rule is checked in the same transaction | A version on grants, or `If-Match` against the note's ETag | The version tracks the note's content; a grant change isn't a content edit |
+| 2 | Who can list a note's grants | Owners only (R9) | Anyone who can read the note | Deny by default, and less to test; readers seeing who has access is for later |
+| 3 | Caller's role in the note response | Left out | Include it | The ETag changes only on a save, so a sharing change would leave a 304 showing the old role |
+| 4 | Checking the p95 target (R21) | Measure once with a script; result in the README | A timing test in CI | Timing tests fail at random on shared CI runners |
+| 5 | Checking index use (R22) | List the indexes here | A query-plan test | Overbuilding for a demo |
+| 6 | Shape of the grants table | Two nullable foreign keys, `user_id` and `team_id`, with a CHECK that exactly one is set | `subject_type` plus `subject_id` | Foreign keys keep every grant pointing at a real user or team |
+| 7 | Paging history | Keyset on `version` (an exception to CLAUDE.md's list rule) | Keyset on `(created_at, id)` | Versions are unique per note and rise with each save: same order, simpler cursor |
+| 8 | Note list items | Without `body`; fetch the note to get it | The full note | Keeps a 100-item page small |
+| 9 | Write transactions | Every write is one `BEGIN IMMEDIATE` transaction; connections run in autocommit mode (`isolation_level=None`) | Python's implicit deferred transactions | The write lock is taken before any read, so a check and its write can't interleave with another writer. A deferred transaction that reads and then writes can fail with "database is locked" instead of waiting |
+| 10 | Last-owner rule under concurrency (R10) | In one `BEGIN IMMEDIATE` transaction: load the caller's role, ask the policy, count owner grants, refuse with 409 if none would be left, write, commit | Checking, then writing in a separate step | If two owners remove each other at once, the second waits for the lock and then sees the first's result, so the note always keeps an owner |
+| 11 | SQLite settings | `journal_mode=WAL` set once when the database is created; `foreign_keys=ON`, `synchronous=FULL` and a 5 s busy timeout on every connection | The default rollback journal; `synchronous=NORMAL` | WAL lets polling reads run during a write and stays set in the file. The other settings last only for one connection. FULL puts a commit on disk before the 2xx (R20) |
+| 12 | Route functions | Plain `def` for every route that touches the database | `async def` | sqlite3 blocks. In an async route a 5 s lock wait would stall the event loop, and the R10 race test would pass only because nothing overlaps |
+| 13 | When the schema lands | All tables in the first slice | Adding tables slice by slice | One place to review the data model; `CREATE TABLE IF NOT EXISTS` can't change a table later |
+| 14 | Finding user and team IDs | Listed in the README | `/v1/me`, `/v1/users`, `/v1/teams` | Not required; managing users and teams is out of scope |
+| 15 | Measuring p95 (R21) | `scripts/measure_p95.py`, run by hand, outside CLAUDE.md's layout | A pytest test | See row 4 |
+| 16 | Status for a grant PUT | 201 when it creates the grant, 200 when it changes or repeats one | Always 200 | 201 says something was created |
+| 17 | Dockerfile | None. The venv is the only run path until a Dockerfile can be tested | A Dockerfile in the last slice | Docker isn't installed here, so the fresh-clone check couldn't run it |
+| 18 | Listing a note's grants | All of them as `{items}`, no paging (an exception to CLAUDE.md's list rule) | Cursor paging like other lists | A note has a handful of grants |
+| 19 | Which notes a user's list holds | Decided in SQL: any grant to the user or their team lists the note. A policy test pins that every role may read | Passing the readable roles from `app/policy.py` into the query | Filtering per row in Python can't page; passing roles needs a variable-length `IN (...)`, which means building SQL text. If the read rule changes, the test fails and points at the query |
+| 20 | Malformed JSON with no token | 422 comes before the 401: FastAPI parses the body before dependencies run. Valid JSON that fails validation still gets 401 first | Reading the body by hand inside the auth dependency so 401 always wins | The 422 names only fields, never a note, so it reveals nothing. The cost: an anonymous caller's body (up to the size limits) is read and parsed before the refusal; see "At scale" |
+| 21 | Test client warning | Keep `httpx` and the warning "Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead." | Switching to `httpx2` now | It's a new dependency, so the switch waits until it's tested on both CI Pythons and approved |
+
+## Indexes (R22)
+
+| Index | Serves |
+|---|---|
+| `notes` primary key `id` | Fetching, updating and deleting one note; joining a user's visible notes |
+| `note_versions` primary key `(note_id, version)` | A note's history, newest first, paged by version |
+| `grants` unique `(note_id, user_id)` and `(note_id, team_id)` | The caller's role on one note; a note's grant list; one grant per user or team |
+| `grants_by_user (user_id, note_id)` | The notes shared with a user directly |
+| `grants_by_team (team_id, note_id)` | The notes shared with a user's teams |
+| `memberships` primary key `(user_id, team_id)` | A user's teams |
+| `tokens` primary key `token_sha256` | Identifying the caller |
+
+A user's note list starts from the two grants indexes and sorts only the notes that user can
+see, so its cost doesn't depend on how many notes exist in total.
+
+## At scale (not built)
+
+- On Postgres, the R10 transaction locks the note row with `SELECT ... FOR UPDATE`, so grant
+  changes queue per note instead of for the whole database.
+- A reverse proxy caps request bodies (for example at 1 MB) and rate-limits anonymous callers,
+  so a body is never read in full before the token check refuses it (row 20).

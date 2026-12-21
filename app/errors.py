@@ -1,0 +1,71 @@
+"""RFC 9457 problem details for every error the service returns."""
+
+from http import HTTPStatus
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+PROBLEM_JSON = "application/problem+json"
+
+
+class ProblemError(Exception):
+    def __init__(
+        self, status: int, detail: str, *, headers: dict[str, str] | None = None, **extensions
+    ):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.headers = headers
+        self.extensions = extensions
+
+
+def not_found() -> ProblemError:
+    # One body for "doesn't exist", "deleted" and "you can't read it", so none can be told apart.
+    return ProblemError(404, "Note not found.")
+
+
+def forbidden() -> ProblemError:
+    return ProblemError(403, "Your role on this note doesn't allow this action.")
+
+
+def unauthorized() -> ProblemError:
+    return ProblemError(
+        401, "A valid bearer token is required.", headers={"WWW-Authenticate": "Bearer"}
+    )
+
+
+def problem_response(
+    status: int, detail: str, headers: dict[str, str] | None = None, **extensions
+) -> JSONResponse:
+    body = {
+        "type": "about:blank",
+        "title": HTTPStatus(status).phrase,
+        "status": status,
+        "detail": detail,
+        **extensions,
+    }
+    return JSONResponse(body, status_code=status, headers=headers, media_type=PROBLEM_JSON)
+
+
+def install(app: FastAPI) -> None:
+    @app.exception_handler(ProblemError)
+    def handle_problem(request: Request, exc: ProblemError) -> JSONResponse:
+        return problem_response(exc.status, exc.detail, exc.headers, **exc.extensions)
+
+    @app.exception_handler(StarletteHTTPException)
+    def handle_http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        detail = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
+        return problem_response(exc.status_code, detail, exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # The submitted values are left out: they can be large, and echoing them adds nothing.
+        errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+        return problem_response(422, "The request is not valid.", errors=errors)
+
+    @app.exception_handler(Exception)
+    def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+        # Nothing about the failure goes to the client; the server log keeps the traceback.
+        return problem_response(500, "Something went wrong on our side.")
