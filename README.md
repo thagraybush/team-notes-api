@@ -75,7 +75,7 @@ schema and response, is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi
 | Request | What it does | Needs |
 |---|---|---|
 | `POST /v1/notes` | Create a note: 201, version 1, an `ETag` | Any user |
-| `GET /v1/notes` | The notes you can read, newest first, paged by `cursor` (`limit` up to 100). `q` keeps those whose title or body contains it, ignoring case | Any user |
+| `GET /v1/notes` | The notes you can read, newest first, paged by `cursor` (`limit` up to 100). `q` keeps those whose title or body contains it, ignoring case for ASCII letters | Any user |
 | `GET /v1/notes/{id}` | One note. `If-None-Match` with its current `ETag` gives 304 | Viewer |
 | `PATCH /v1/notes/{id}` | Change the title, the body or both. Needs `If-Match` | Editor |
 | `DELETE /v1/notes/{id}` | Soft delete. Needs `If-Match` | Owner |
@@ -156,8 +156,8 @@ The history keeps both saves, newest first, and cat can read it.
 curl -s $API/v1/notes/$NOTE/versions -H "$CAT" | python3 -m json.tool
 ```
 
-cat searches the notes she can read. `q` matches the title or the body, ignoring case, so
-"bob" finds the note through bob's text.
+cat searches the notes she can read. `q` matches the title or the body, ignoring case for
+ASCII letters, so "bob" finds the note through bob's text.
 
 ```sh
 curl -s "$API/v1/notes?q=bob" -H "$CAT" | python3 -m json.tool
@@ -224,6 +224,8 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 **Add**
 
+- Indexed, ranked search (SQLite FTS5, then Postgres tsvector with a GIN index) in place
+  of a scan of the caller's notes (row 32).
 - History pages that list versions with titles and sizes, and fetch one version's body on its
   own, instead of up to 100 full bodies per page.
 - A reverse proxy for TLS, request size limits and rate limits (row 20); metrics; a tested
