@@ -19,6 +19,14 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 # Real cursors are about 100 characters. The cap stops deeply nested JSON from reaching
 # json.loads, which raises RecursionError (a 500) on some Python versions.
 Cursor = Annotated[str | None, Query(max_length=256)]
+Search = Annotated[
+    str | None,
+    Query(
+        min_length=1,
+        max_length=200,
+        description="Only notes whose title or body contains this text, ignoring case.",
+    ),
+]
 IfMatch = Annotated[
     str | None, Header(description="The ETag of the version this change is based on.")
 ]
@@ -128,10 +136,10 @@ def create_note(
 
 @v1.get("/notes")
 def list_notes(
-    user: CurrentUser, conn: Conn, limit: Limit = 50, cursor: Cursor = None
+    user: CurrentUser, conn: Conn, limit: Limit = 50, cursor: Cursor = None, q: Search = None
 ) -> schemas.NoteList:
     after = tuple(_decode_cursor(cursor, str, str)) if cursor is not None else None
-    rows = repo.list_notes(conn, user.id, after, limit + 1)
+    rows = repo.list_notes(conn, user.id, after, limit + 1, q)
     page = rows[:limit]
     return schemas.NoteList(
         items=[schemas.NoteSummary.model_validate(dict(row)) for row in page],

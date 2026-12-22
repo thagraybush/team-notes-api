@@ -35,6 +35,7 @@ One line per decision, newest last.
 | 29 | A grant in responses | `type` (`user` or `team`), `id`, `role`, `created_at`, `updated_at` | `user_id` and `team_id`, one of them null, as stored (row 6) | It matches the `/grants/users/{id}` and `/grants/teams/{id}` paths, and an app never checks which field is set |
 | 30 | What the last-owner rule counts (R10) | Owner grants, not people: a team's owner grant counts even when the team has no members | Counting the people behind the owner grants | Teams change only through the seed data, so a team can't lose its members while the service runs. With a membership API, the rule would have to count the people behind the owner grants |
 | 31 | What can be shared | Only notes: every grant names one note | Grants that can point at any kind of resource | Notes are the only resource, and attachments are out of scope. Another kind, such as images or documents, would add a `resources` table that grants point at, with the files themselves in object storage |
+| 32 | Search (R3) | `q` on the note list: a substring match on title or body with `LIKE`, ignoring case, after the same grant and delete filters and with the same cursor. `%`, `_` and `\` in `q` are escaped so they match themselves. 1 to 200 characters, else 422 | SQLite FTS5 | FTS5 needs a second table kept in step with every save and delete, and it matches whole words, not parts of words. `LIKE` scans only the notes the caller can read, which is small for small teams. It ignores case for ASCII letters only |
 
 ## Indexes (R22)
 
@@ -49,10 +50,14 @@ One line per decision, newest last.
 | `tokens` primary key `token_sha256` | Identifying the caller |
 
 A user's note list starts from the two grants indexes and sorts only the notes that user can
-see, so its cost doesn't depend on how many notes exist in total.
+see, so its cost doesn't depend on how many notes exist in total. A search (`q`) filters those
+same notes with `LIKE`, so it too scans only what the caller can see (row 32).
 
 ## At scale (not built)
 
+- Search moves to FTS5, for word matching, ranking and an index in place of a scan of the
+  caller's notes, then to Postgres full-text search (`tsvector` with a GIN index) with the
+  move to Postgres (row 32).
 - On Postgres, the R10 transaction locks the note row with `SELECT ... FOR UPDATE`, so grant
   changes queue per note instead of for the whole database.
 - A reverse proxy caps request bodies (for example at 1 MB) and rate-limits anonymous callers,
