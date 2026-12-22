@@ -38,6 +38,7 @@ app/db.py        connection, schema, seed data
 app/repo.py      SQL, parameterized only
 app/schemas.py   Pydantic request and response models
 app/errors.py    RFC 9457 problem details for every error
+app/requestlog.py  request IDs and the one-line JSON access log
 tests/           one file per area; shared fixtures in conftest.py
 pytest.ini       test paths, and the repo root on the import path so tests import `app` uninstalled
 ```
@@ -51,7 +52,7 @@ pytest.ini       test paths, and the repo root on the import path so tests impor
 ## Runtime and test conventions
 
 - `app/main.py` exposes `create_app(db_path)` plus a module-level `app = create_app()` for
-  uvicorn. Run with `uvicorn app.main:app --reload` on port 8000.
+  uvicorn. Run with `uvicorn app.main:app --reload --no-access-log` on port 8000.
 - Configuration comes from environment variables only: `APP_DB_PATH` (default `./app.db`).
 - On startup, create the schema if it's missing and seed the demo users, teams and tokens
   if the database is empty, so a fresh clone works with no extra step.

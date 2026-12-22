@@ -7,6 +7,7 @@ server's own work plus the test client's small overhead, with no network. It is 
 test: shared CI runners are too uneven to assert on (DECISIONS rows 4 and 15).
 """
 
+import logging
 import platform
 import sqlite3
 import statistics
@@ -22,6 +23,8 @@ REQUESTS = 1000
 TARGET_MS = 100
 BODY = "A line of a shared note.\n" * 80
 ANN = {"Authorization": "Bearer demo-token-ann"}  # a demo token, seeded on first start
+# Each access-log line is still built and timed; the 3,000 of them just aren't printed.
+logging.getLogger("app.access").handlers[:] = [logging.NullHandler()]
 
 
 def main() -> int:

@@ -13,10 +13,11 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Run (the API is at http://127.0.0.1:8000):
+Run (the API is at http://127.0.0.1:8000). Each request writes one JSON line to stdout. uvicorn's
+own access log is off because it would write query strings, which can hold search text (row 33).
 
 ```sh
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --no-access-log
 ```
 
 Test (each test gets its own temporary database):
@@ -88,7 +89,8 @@ schema and response, is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi
 A role includes the ones below it (owner > editor > viewer), and the highest grant to you or
 your teams wins. With no role on a note you get 404, as if it didn't exist. With a role too low
 for the action you get 403. A missing `If-Match` gives 428 and an old one gives 412. Every error
-is `application/problem+json` (RFC 9457).
+is `application/problem+json` (RFC 9457). Every response, errors included, carries
+`X-Request-ID`: yours if it is 1 to 64 letters, digits, `.`, `_` or `-`, otherwise a new UUID.
 
 ## Try it with curl
 
@@ -224,8 +226,8 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 - History pages that list versions with titles and sizes, and fetch one version's body on its
   own, instead of up to 100 full bodies per page.
-- A reverse proxy for TLS, request size limits and rate limits (row 20); structured logs,
-  metrics and request IDs; a tested container image (row 17).
+- A reverse proxy for TLS, request size limits and rate limits (row 20); metrics; a tested
+  container image (row 17).
 
 **Stop**
 

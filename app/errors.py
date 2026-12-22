@@ -7,6 +7,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.requestlog import HEADER
+
 PROBLEM_JSON = "application/problem+json"
 
 
@@ -102,4 +104,7 @@ def install(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
         # Nothing about the failure goes to the client; the server log keeps the traceback.
-        return problem_response(500, "Something went wrong on our side.")
+        # This handler runs outside the request-ID middleware, so it adds the header itself.
+        request_id = getattr(request.state, "request_id", None)
+        headers = {HEADER: request_id} if request_id else None
+        return problem_response(500, "Something went wrong on our side.", headers)

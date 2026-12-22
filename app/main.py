@@ -9,7 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Response
 
-from app import db, errors, policy, repo, schemas
+from app import db, errors, policy, repo, requestlog, schemas
 from app.auth import User, current_user
 from app.errors import ProblemError
 
@@ -321,6 +321,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
     app = FastAPI(title="Shared Notes API", version="1.0.0", lifespan=lifespan)
     app.state.db_path = db_path or os.environ.get("APP_DB_PATH", "./app.db")
     errors.install(app)
+    requestlog.install(app)
     app.include_router(public)
     app.include_router(v1)
     return app
