@@ -16,7 +16,8 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 ### Notes
 
 - **R1** Any signed-in user can create a note with a title and a plain-text body. The response
-  is 201 with the note, its `version` (1) and an `ETag`. The creator gets an owner grant.
+  is 201 with the note, its `version` (1), an `ETag` and a `Location`. The creator gets an
+  owner grant.
 - **R2** A user who can read a note can fetch it: 200 with the note and its `ETag`.
 - **R3** A user can list the notes they can read, through a direct grant or a team grant,
   newest first, paginated with an opaque cursor (`limit` default 50, max 100). The list never
@@ -41,9 +42,9 @@ is the highest grant that names them or a team they belong to (owner > editor > 
   the action gets 403.
 - **R8** An owner can grant a user or a team the viewer, editor or owner role on a note, change
   that role, or remove the grant. A user or team has at most one grant per note: setting a grant
-  again replaces its role, and sending the same one twice gives the same result. Granting to
-  an unknown user or team is 422. Editors and viewers can't change any grant, including their
-  own (403).
+  again replaces its role, and sending the same one twice leaves the same grant (201 the first
+  time, 200 after; DECISIONS row 16). Granting to an unknown user or team is 422. Editors and
+  viewers can't change any grant, including their own (403).
 - **R9** An owner can list all of a note's grants in one response, not paged (DECISIONS row
   18). Editors and viewers get 403.
 - **R10** A note always has at least one owner grant. Removing or downgrading the last one is
@@ -83,11 +84,12 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 ### Identity
 
 - **R17** Every `/v1/` endpoint needs `Authorization: Bearer <token>`. A missing, malformed or
-  unknown token gives 401 with `WWW-Authenticate: Bearer` and reveals nothing else. Unknown
-  paths (404), wrong methods (405) and a body that isn't valid JSON (422, DECISIONS row 20) are
-  answered before the token check, and so is a path with a trailing slash (such as
-  `/v1/notes/`), which gets a 307 redirect to the path without it and reveals nothing.
-  `/health`, `/docs`, `/docs/oauth2-redirect`, `/redoc` and `/openapi.json` need no token.
+  unknown token gives 401 with `WWW-Authenticate: Bearer` and reveals nothing else. Unknown paths
+  (404), wrong methods (405) and a body that isn't valid JSON (422, or 400 if it is nested too
+  deeply to parse; DECISIONS row 20) are answered before the token check, and so is a path with a
+  trailing slash (such as `/v1/notes/`), which gets a 307 redirect to the path without it and
+  reveals nothing. `/health`, `/docs`, `/docs/oauth2-redirect`, `/redoc` and `/openapi.json` need
+  no token.
 - **R18** On first start with an empty database the service seeds demo users, teams,
   memberships and tokens. Tokens are stored as SHA-256 digests. The README lists the demo
   tokens, marked as demo. The seed has at least two teams, one user in both teams and one user
@@ -105,13 +107,18 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 - **R22** The queries behind fetching one note, its history or its grants, and listing a user's
   notes, use indexes, so their cost grows with what the caller can see rather than with the
   total number of notes. DECISIONS.md lists the indexes. No query-plan test.
-- **R23** Every error is RFC 9457 `application/problem+json`, including 401, 404 (unknown paths
-  too), 405, 409, 412, 422, 428 and 500. No stack traces or SQL in any response.
-- **R24** Stable contract: every API path starts with `/v1/`, OpenAPI is served at `/docs`,
-  IDs are UUID4 strings and times are UTC ISO 8601.
+- **R23** Every error is RFC 9457 `application/problem+json`, including 400, 401, 404 (unknown
+  paths too), 405, 409, 412, 422, 428 and 500. No stack traces or SQL in any response.
+- **R24** Stable contract: every API path starts with `/v1/`, the OpenAPI document is served at
+  `/openapi.json` (and shown at `/docs`), IDs are UUID4 strings and times are UTC ISO 8601.
 - **R25** On Python 3.11 or newer, a reviewer runs the service from a fresh clone with three
   commands and the tests with one (`pytest -q`), as the README shows. Each test uses its own
   temporary database, and the tests pass in any order.
+- **R29** Every response, errors included, carries `X-Request-ID`: the caller's own if it is 1
+  to 64 letters, digits, `.`, `_` or `-`, otherwise a new UUID. Each request writes one JSON
+  line to stdout: the request ID, method, route template (such as `/v1/notes/{note_id}`),
+  status, time in ms and user ID. It never holds a token, a body or the query string
+  (DECISIONS row 33).
 
 Design target: thousands of active users, millions of notes, few people editing one note at
 once. The demo runs on one machine with one SQLite file.

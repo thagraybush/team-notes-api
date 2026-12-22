@@ -72,6 +72,31 @@ def test_a_body_that_is_not_json_is_answered_before_the_token_check(
     assert [error["loc"][0] for error in response.json()["errors"]] == ["body"]
 
 
+@pytest.mark.parametrize("authorization", [None, "Bearer not-a-real-token"])
+@pytest.mark.parametrize("method, path", V1_BODY_ENDPOINTS)
+def test_json_nested_too_deeply_is_400_before_the_token_check(client, method, path, authorization):
+    # Python's parser gives up at this depth. It must stay a 400 problem, never a 500 (row 20).
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    response = client.request(method, path, headers=headers, content=b"[" * 200_000)
+    assert response.status_code == 400
+    assert response.headers["Content-Type"] == "application/problem+json"
+    assert "WWW-Authenticate" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "path", ["/v1/notes/", "/v1/notes/00000000-0000-4000-8000-000000000000/versions/"]
+)
+def test_a_trailing_slash_is_redirected_before_the_token_check(client, path):
+    # R17: the redirect only repeats the caller's own path without the slash, so it reveals
+    # nothing about any note.
+    response = client.get(path, follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["Location"].endswith(path.rstrip("/"))
+    assert "WWW-Authenticate" not in response.headers
+
+
 def test_unknown_path_and_wrong_method_are_answered_before_the_token_check(client):
     assert client.get("/v1/nothing-here").status_code == 404
     assert client.delete("/v1/notes").status_code == 405
