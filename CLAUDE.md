@@ -82,7 +82,8 @@ pytest.ini       test paths, and the repo root on the import path so tests impor
   UPDATE's WHERE clause, never a separate read. Grant changes (PUT and DELETE) don't take
   `If-Match`: the version tracks the note's content, not its grants.
 - **Lists:** cursor pagination (opaque cursor, keyset on `created_at, id`), `limit` default 50,
-  max 100. Lists only ever contain what the caller may read.
+  max 100. Lists only ever contain what the caller may read. Two exceptions: history pages key on
+  `version` (DECISIONS row 7), and a note's grants are one unpaged list (row 18).
 - **IDs:** UUID4 strings. **Times:** UTC, ISO 8601.
 - **Delete:** soft delete via `deleted_at`. A deleted resource is 404 everywhere, including lists
   and shares.

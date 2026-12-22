@@ -1,7 +1,7 @@
 # Shared Notes API
 
-The back end for a note-taking app shared across teams: notes, sharing with users and teams,
-version history, and saves that can't silently overwrite each other. FastAPI and SQLite, one
+The back end for a note-taking app shared across teams: notes, search, sharing with users and
+teams, version history, and saves that can't silently overwrite each other. FastAPI and SQLite, one
 process, no other services. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.md).
 
 ## How I scoped it
@@ -79,13 +79,13 @@ The full list is in [REQUIREMENTS.md](REQUIREMENTS.md#assumptions). The ones tha
 
 ## API
 
-Every path under `/v1/` needs `Authorization: Bearer <token>`. The full contract, with every
-schema and response, is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi.json`); use
-**Authorize** there with a demo token.
+Every path under `/v1/` needs `Authorization: Bearer <token>`. Every schema and success
+response is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi.json`); use **Authorize**
+there with a demo token. The error statuses are described below.
 
 | Request | What it does | Needs |
 |---|---|---|
-| `POST /v1/notes` | Create a note: 201, version 1, an `ETag` | Any user |
+| `POST /v1/notes` | Create a note: 201, version 1, an `ETag` and a `Location` | Any user |
 | `GET /v1/notes` | The notes you can read, newest first, paged by `cursor` (`limit` up to 100). `q` keeps those whose title or body contains it, ignoring case for ASCII letters | Any user |
 | `GET /v1/notes/{id}` | One note. `If-None-Match` with its current `ETag` gives 304 (nothing changed) | Viewer |
 | `PATCH /v1/notes/{id}` | Change the title, the body or both. Needs `If-Match` | Editor |
@@ -163,7 +163,8 @@ curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN" -H 'If-None-Match: "1"'
 curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN" -H 'If-None-Match: "2"'
 ```
 
-The history keeps both saves, newest first, and cat can read it.
+The history keeps both versions (ann's draft and bob's save), newest first, and cat can read
+it. cat's refused save isn't in it.
 
 ```sh
 curl -s $API/v1/notes/$NOTE/versions -H "$CAT" | python3 -m json.tool
@@ -246,8 +247,9 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 **Add**
 
-- Indexed, ranked search (SQLite FTS5, then Postgres tsvector with a GIN index) in place
-  of a scan of the caller's notes (row 32).
+- Indexed search in place of a scan of the caller's notes: SQLite FTS5 with its trigram
+  tokenizer, then Postgres `pg_trgm` with a GIN index, keeping R3's match on any part of a word.
+  Ranked, whole-word search would change R3 (row 32).
 - History pages that list versions with titles and sizes, and fetch one version's body on its
   own, instead of up to 100 full bodies per page.
 - A reverse proxy for TLS, request size limits and rate limits (row 20); metrics; a tested
@@ -269,7 +271,9 @@ Built from my earlier prototype of this service, one layer per pull request, wit
   every requirement, assumption and tradeoff, read every diff and merged every pull request.
 - **Review subagent: Claude Opus 5.5.** A subagent with a fresh context
   ([.claude/agents/adversarial-reviewer.md](.claude/agents/adversarial-reviewer.md)) reviewed
-  pull requests #2, #3, #5, #6 and #7. Its output is posted on each one as returned.
+  pull requests #2, #3, #5, #6 and #7. Its output is posted on each one as returned. At the
+  end, two more Opus 5.5 subagents checked every document against the code and mapped each
+  requirement to its tests; their reports are on #10.
 - **Second opinion: Antigravity on Gemini 4 Neon, high effort.** A different model family. It
   reviewed pull requests #3, #5, #6 and #7, and then the whole repository; each review is posted
   on its pull request (the whole-repository one on #5).
