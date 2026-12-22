@@ -97,6 +97,16 @@ def test_each_request_logs_one_line_with_the_route_template(client, headers, mak
     }
 
 
+
+def test_the_log_writes_even_if_a_handler_was_attached_first(db_path, caplog, monkeypatch):
+    # As when an operator attaches their own handler before the app starts.
+    monkeypatch.setattr(logging.getLogger("app.access"), "handlers", [logging.NullHandler()])
+    caplog.set_level(logging.NOTSET, logger="app.access")
+    with TestClient(create_app(db_path)) as client:
+        client.get("/health")
+    assert [line["route"] for line in access_lines(caplog)] == ["/health"]
+
+
 def test_the_log_holds_no_token_body_or_query(client, headers, caplog):
     caplog.set_level(logging.INFO, logger="app.access")
     client.post("/v1/notes", json={"title": "t", "body": "secret body"}, headers=headers["ann"])
