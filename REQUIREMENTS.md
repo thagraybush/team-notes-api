@@ -21,8 +21,9 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 - **R3** A user can list the notes they can read, through a direct grant or a team grant,
   newest first, paginated with an opaque cursor (`limit` default 50, max 100). The list never
   holds a note the user can't read or a deleted note. Paging through it never skips or repeats
-  a note. With `q` (1 to 200 characters, else 422), the list holds only the notes whose title
-  or body contains that text, ignoring case; `%`, `_` and `\` in `q` match themselves.
+  a note. With `q` (1 to 200 characters, no NUL, else 422), the list holds only the notes
+  whose title or body contains that text, ignoring case for ASCII letters only; `%`, `_` and
+  `\` in `q` match themselves.
 - **R4** An editor or owner can change a note's title, body or both. Each successful save
   makes a new version (version + 1) and returns the note with its new `ETag`, even if the text
   is unchanged. A request with neither field is 422.

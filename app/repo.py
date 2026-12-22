@@ -102,11 +102,6 @@ def get_note(conn: sqlite3.Connection, note_id: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def _like_literal(text: str) -> str:
-    # Escaped so that a %, _ or \ the user typed matches itself, not any text.
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def list_notes(
     conn: sqlite3.Connection,
     user_id: str,
@@ -118,11 +113,10 @@ def list_notes(
 
     Any grant lists the note. That matches app/policy.py only while every role may read, which
     tests/test_policy.py::test_every_role_can_read pins (DECISIONS row 19). With `contains`,
-    only notes whose title or body holds that text; LIKE ignores case for ASCII letters only
-    (DECISIONS row 32).
+    only notes whose title or body holds that text. instr is a plain substring test, so no
+    character in it is special, and lower() folds ASCII letters only (DECISIONS row 32).
     """
     after_created, after_id = after if after else (None, None)
-    pattern = None if contains is None else "%" + _like_literal(contains) + "%"
     return conn.execute(
         "SELECT id, title, version, created_by, created_at, updated_by, updated_at"
         " FROM notes"
@@ -132,11 +126,12 @@ def list_notes(
         "            SELECT g.note_id FROM grants g"
         "            JOIN memberships m ON m.team_id = g.team_id WHERE m.user_id = ?)"
         " AND (? IS NULL OR (created_at, id) < (?, ?))"
-        " AND (? IS NULL OR title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')"
+        " AND (? IS NULL OR instr(lower(title), lower(?)) > 0"
+        "      OR instr(lower(body), lower(?)) > 0)"
         " ORDER BY created_at DESC, id DESC"
         " LIMIT ?",
         (user_id, user_id, after_created, after_created, after_id)
-        + (pattern, pattern, pattern, limit),
+        + (contains, contains, contains, limit),
     ).fetchall()
 
 

@@ -28,7 +28,7 @@ def test_search_never_shows_a_strangers_note_or_a_deleted_one(client, headers, m
             f"/v1/notes/{gone['id']}", headers={**headers["dan"], "If-Match": '"1"'}
         )
         assert deleted.status_code == 204
-    # Body-only matches too, so the filters must hold for the body's LIKE as well as the title's.
+    # Body-only matches too, so the filters must hold for the body's match as well as the title's.
     assert titles(search(client, headers["dan"], "plan")) == ["Dan's plan"]
 
 
@@ -43,15 +43,17 @@ def test_search_pages_through_every_match_once(client, headers, make_note):
     for n in range(5):
         make_note("ann", title=f"plan {n}")
         make_note("ann", title=f"other {n}")
-    seen, cursor, pages = [], None, 0
-    while True:
+    seen, cursor = [], None
+    # Bounded, so a cursor that never runs out fails the test instead of hanging it.
+    for pages in range(1, 10):
         params = {"limit": 2} if cursor is None else {"limit": 2, "cursor": cursor}
         page = search(client, headers["ann"], "plan", **params)
         seen += [item["title"] for item in page["items"]]
-        pages += 1
         cursor = page["next_cursor"]
         if cursor is None:
             break
+    else:
+        pytest.fail("the cursor never ran out")
     assert sorted(seen) == [f"plan {n}" for n in range(5)]
     assert pages == 3
 
@@ -68,13 +70,19 @@ def test_percent_underscore_and_backslash_match_only_themselves(
     assert titles(search(client, headers["ann"], q)) == expected
 
 
+def test_case_is_ignored_for_ascii_letters_only(client, headers, make_note):
+    make_note("ann", title="Élan")
+    assert titles(search(client, headers["ann"], "ÉLAN")) == ["Élan"]
+    assert titles(search(client, headers["ann"], "élan")) == []
+
+
 def test_a_search_term_may_be_200_characters(client, headers, make_note):
     make_note("ann", title="x" * 200)
     assert titles(search(client, headers["ann"], "x" * 200)) == ["x" * 200]
 
 
-@pytest.mark.parametrize("q", ["", "x" * 201])
-def test_an_empty_or_over_long_search_term_is_422(client, headers, q):
+@pytest.mark.parametrize("q", ["", "x" * 201, "a\x00b"])
+def test_an_empty_over_long_or_nul_search_term_is_422(client, headers, q):
     response = client.get("/v1/notes", params={"q": q}, headers=headers["ann"])
     assert response.status_code == 422
     assert response.headers["Content-Type"] == "application/problem+json"

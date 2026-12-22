@@ -19,12 +19,15 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 # Real cursors are about 100 characters. The cap stops deeply nested JSON from reaching
 # json.loads, which raises RecursionError (a 500) on some Python versions.
 Cursor = Annotated[str | None, Query(max_length=256)]
+# A NUL is refused: no search needs one, and some SQLite string functions stop at it.
 Search = Annotated[
     str | None,
     Query(
         min_length=1,
         max_length=200,
-        description="Only notes whose title or body contains this text, ignoring case.",
+        pattern=r"^[^\x00]*$",
+        description="Only notes whose title or body contains this text, ignoring case for"
+        " ASCII letters.",
     ),
 ]
 IfMatch = Annotated[
