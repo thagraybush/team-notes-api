@@ -1,4 +1,6 @@
-"""Identity: bearer token to user. The one piece to swap for OIDC in production."""
+"""Identity: bearer token to user. The piece to swap for OIDC in production. Team memberships
+would then be copied from the identity provider into the memberships table, so the queries that
+decide who can see or edit a note don't change (REQUIREMENTS.md, Assumptions)."""
 
 import sqlite3
 from dataclasses import dataclass

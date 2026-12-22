@@ -78,7 +78,7 @@ def test_unknown_path_and_wrong_method_are_answered_before_the_token_check(clien
 
 
 def test_public_paths_need_no_token(client):
-    for path in ("/health", "/docs", "/openapi.json"):
+    for path in ("/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 200, path
 
 

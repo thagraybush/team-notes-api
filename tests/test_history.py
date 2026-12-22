@@ -95,6 +95,14 @@ def test_history_pages_without_gaps_or_repeats(client, headers, make_note):
     assert pages == [[7, 6, 5], [4, 3, 2], [1]]
 
 
+def test_history_default_limit_is_50(client, headers, make_note):
+    note = make_note("ann")
+    save_versions(client, headers, note["id"], 50)
+    body = client.get(f"/v1/notes/{note['id']}/versions", headers=headers["ann"]).json()
+    assert len(body["items"]) == 50
+    assert body["next_cursor"] is not None
+
+
 def test_every_reader_can_see_history_and_no_one_else(client, headers, make_note, share):
     note = make_note("ann")
     share(note["id"], "beta", "viewer")  # bob and cat

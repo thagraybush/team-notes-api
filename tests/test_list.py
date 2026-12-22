@@ -1,4 +1,6 @@
 import base64
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 import pytest
@@ -50,6 +52,18 @@ def test_pages_are_newest_first_with_no_gaps_or_repeats(client, headers, make_no
     assert set(ids) == created
     keys = [(datetime.fromisoformat(item["created_at"]), item["id"]) for item in items]
     assert keys == sorted(keys, reverse=True)
+
+
+def test_notes_created_at_one_moment_page_without_gaps_or_repeats(
+    client, headers, make_note, db_path
+):
+    # A timestamp alone isn't a unique sort key, so the order and the cursor fall back to the ID.
+    created = [make_note("ann", title=f"n{i}")["id"] for i in range(5)]
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("UPDATE notes SET created_at = ?", ("2026-01-01T00:00:00.000000+00:00",))
+    pages = list_all(client, headers["ann"], limit=1)
+    ids = [item["id"] for page in pages for item in page]
+    assert ids == sorted(created, reverse=True)
 
 
 def test_default_limit_is_50(client, headers, make_note):

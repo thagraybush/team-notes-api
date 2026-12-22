@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.schemas import TITLE_MAX
 
 
 def assert_problem(response, status: int) -> dict:
@@ -35,12 +36,14 @@ def test_invalid_json_is_problem_422(client, headers):
 
 
 def test_validation_error_lists_fields_without_echoing_input(client, headers):
-    body = assert_problem(
-        client.post("/v1/notes", json={"title": "", "body": "secret text"}, headers=headers["ann"]),
-        422,
+    # The marker is in the field that fails: that's the value a validation error would quote.
+    title = "secret title " + "x" * TITLE_MAX
+    response = client.post(
+        "/v1/notes", json={"title": title, "body": "secret text"}, headers=headers["ann"]
     )
+    body = assert_problem(response, 422)
     assert body["errors"][0]["loc"] == ["body", "title"]
-    assert "secret text" not in str(body)
+    assert "secret" not in str(body)
 
 
 def test_unexpected_error_is_problem_500_without_internals(db_path):
