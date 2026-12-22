@@ -38,7 +38,7 @@ def install(app: FastAPI) -> None:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(logging.Formatter("%(message)s"))
         log.addHandler(handler)
-        log.setLevel(logging.INFO)
+    log.setLevel(logging.INFO)
 
     @app.middleware("http")
     async def request_id_and_access_log(

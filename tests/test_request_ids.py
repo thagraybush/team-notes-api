@@ -37,15 +37,36 @@ def test_every_response_carries_a_request_id(client, headers, path, who, status)
     assert is_uuid(response.headers["X-Request-ID"])
 
 
-def test_a_500_carries_the_request_id_too(db_path, headers, monkeypatch):
+def break_the_list(monkeypatch):
     def broken(*args):
         raise RuntimeError("forced failure")
 
     monkeypatch.setattr(repo, "list_notes", broken)
+
+
+def test_a_500_carries_the_request_id_and_writes_its_log_line(
+    db_path, headers, monkeypatch, caplog
+):
+    break_the_list(monkeypatch)
+    caplog.set_level(logging.INFO, logger="app.access")
     with TestClient(create_app(db_path), raise_server_exceptions=False) as client:
         response = client.get("/v1/notes", headers={**headers["ann"], "X-Request-ID": "trace-500"})
     assert response.status_code == 500
     assert response.headers["X-Request-ID"] == "trace-500"
+    [line] = access_lines(caplog)
+    assert (line["status"], line["request_id"], line["user_id"]) == (
+        500,
+        "trace-500",
+        DEMO_USERS["ann"],
+    )
+    assert "forced failure" not in json.dumps(line)
+
+
+def test_a_500_traceback_names_its_request_id(db_path, headers, monkeypatch):
+    break_the_list(monkeypatch)
+    with TestClient(create_app(db_path)) as client, pytest.raises(RuntimeError) as failure:
+        client.get("/v1/notes", headers={**headers["ann"], "X-Request-ID": "trace-500"})
+    assert "request_id: trace-500" in getattr(failure.value, "__notes__", [])
 
 
 @pytest.mark.parametrize("given", ["abc-123", "A.b_C-9", "x" * 64])
@@ -79,7 +100,7 @@ def test_each_request_logs_one_line_with_the_route_template(client, headers, mak
 def test_the_log_holds_no_token_body_or_query(client, headers, caplog):
     caplog.set_level(logging.INFO, logger="app.access")
     client.post("/v1/notes", json={"title": "t", "body": "secret body"}, headers=headers["ann"])
-    client.get("/v1/notes", params={"q": "secret query"}, headers=headers["ann"])
+    client.get("/v1/notes", params={"q": "secretquery"}, headers=headers["ann"])
     client.get("/v1/notes", headers={"Authorization": "Bearer not-a-real-token"})
     lines = access_lines(caplog)
     assert [(line["status"], line["user_id"]) for line in lines] == [
@@ -87,6 +108,8 @@ def test_the_log_holds_no_token_body_or_query(client, headers, caplog):
         (200, DEMO_USERS["ann"]),
         (401, None),
     ]
+    fields = {"request_id", "method", "route", "status", "ms", "user_id"}
+    assert all(set(line) == fields for line in lines)
     text = "\n".join(json.dumps(line) for line in lines)
-    for secret in ("demo-token-ann", "not-a-real-token", "Bearer", "secret body", "secret query"):
+    for secret in ("demo-token-ann", "not-a-real-token", "Bearer", "secret body", "secretquery"):
         assert secret not in text

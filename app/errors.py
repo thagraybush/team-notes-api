@@ -106,5 +106,10 @@ def install(app: FastAPI) -> None:
         # Nothing about the failure goes to the client; the server log keeps the traceback.
         # This handler runs outside the request-ID middleware, so it adds the header itself.
         request_id = getattr(request.state, "request_id", None)
-        headers = {HEADER: request_id} if request_id else None
+        headers = None
+        if request_id:
+            # The server logs this exception's traceback after the response, so the note puts
+            # the ID the client was given next to the cause.
+            exc.add_note(f"request_id: {request_id}")
+            headers = {HEADER: request_id}
         return problem_response(500, "Something went wrong on our side.", headers)
