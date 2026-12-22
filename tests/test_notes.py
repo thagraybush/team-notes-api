@@ -107,9 +107,9 @@ def test_deleted_note_looks_exactly_like_no_note(
         assert repo.roles_on_note(conn, note["id"], DEMO_USERS["ann"]) == []
 
 
-def test_team_grant_lets_members_read_and_no_one_else(client, headers, make_note, grant_team):
+def test_team_grant_lets_members_read_and_no_one_else(client, headers, make_note, share):
     note = make_note("ann")
-    grant_team(note["id"], "beta", "viewer")
+    share(note["id"], "beta", "viewer")
     assert client.get(f"/v1/notes/{note['id']}", headers=headers["bob"]).status_code == 200
     assert client.get(f"/v1/notes/{note['id']}", headers=headers["cat"]).status_code == 200
     assert client.get(f"/v1/notes/{note['id']}", headers=headers["dan"]).status_code == 404

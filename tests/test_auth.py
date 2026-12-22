@@ -10,17 +10,21 @@ from app.main import app, create_app
 
 # Read from the app's OpenAPI document, so a new /v1/ route that forgets the token check fails
 # here. (app.routes holds wrappers for included routers in this FastAPI version, not routes.)
-V1_ENDPOINTS = sorted(
-    (method.upper(), re.sub(r"\{[^}]+\}", "00000000-0000-4000-8000-000000000000", path))
+_OPERATIONS = [
+    (method.upper(), re.sub(r"\{[^}]+\}", "00000000-0000-4000-8000-000000000000", path), op)
     for path, operations in app.openapi()["paths"].items()
     if path.startswith("/v1/")
-    for method in operations
-)
+    for method, op in operations.items()
+]
+V1_ENDPOINTS = sorted((method, path) for method, path, _ in _OPERATIONS)
+# Those that take a JSON body, which FastAPI parses before the token check (DECISIONS row 20).
+V1_BODY_ENDPOINTS = sorted((m, p) for m, p, op in _OPERATIONS if "requestBody" in op)
 
 
 def test_v1_endpoints_are_found():
     assert ("POST", "/v1/notes") in V1_ENDPOINTS
     assert ("GET", "/v1/notes/00000000-0000-4000-8000-000000000000") in V1_ENDPOINTS
+    assert sorted(method for method, _ in V1_BODY_ENDPOINTS) == ["PATCH", "POST", "PUT", "PUT"]
 
 
 def test_health_needs_no_token(client):
@@ -50,6 +54,22 @@ def test_missing_malformed_or_unknown_token_is_401(client, method, path, authori
     assert response.headers["WWW-Authenticate"] == "Bearer"
     assert response.headers["Content-Type"] == "application/problem+json"
     assert response.json()["status"] == 401
+
+
+@pytest.mark.parametrize("authorization", [None, "Bearer not-a-real-token"])
+@pytest.mark.parametrize("method, path", V1_BODY_ENDPOINTS)
+def test_a_body_that_is_not_json_is_answered_before_the_token_check(
+    client, method, path, authorization
+):
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    response = client.request(method, path, headers=headers, content=b"{not json")
+    assert response.status_code == 422
+    assert response.headers["Content-Type"] == "application/problem+json"
+    assert "WWW-Authenticate" not in response.headers
+    # It says only where the body broke, nothing about any note.
+    assert [error["loc"][0] for error in response.json()["errors"]] == ["body"]
 
 
 def test_unknown_path_and_wrong_method_are_answered_before_the_token_check(client):

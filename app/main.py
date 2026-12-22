@@ -96,7 +96,8 @@ def _decode_cursor(cursor: str, *types: type) -> list:
         and len(value) == len(types)
         and all(_cursor_value_ok(v, t) for v, t in zip(value, types))
     ):
-        raise ProblemError(422, "The cursor is not valid.")
+        message = "The cursor is not valid."
+        raise ProblemError(422, message, errors=[{"loc": ["query", "cursor"], "msg": message}])
     return value
 
 
@@ -206,6 +207,99 @@ def list_versions(
         items=[schemas.NoteVersion.model_validate(dict(row)) for row in page],
         next_cursor=_encode_cursor([page[-1]["version"]]) if len(rows) > limit else None,
     )
+
+
+def _set_grant(
+    conn: sqlite3.Connection,
+    caller: User,
+    note_id: str,
+    role: str,
+    response: Response,
+    *,
+    user_id: str | None = None,
+    team_id: str | None = None,
+) -> schemas.Grant:
+    # The role check, the owner count and the write share one BEGIN IMMEDIATE, so two owners
+    # changing grants at once can't both pass the count (R10, DECISIONS row 10).
+    with db.write_transaction(conn):
+        _authorize(conn, note_id, caller, policy.Action.CHANGE_GRANTS)
+        # After the role check, so only an owner can learn whether an ID exists.
+        if not repo.grantee_exists(conn, user_id, team_id):
+            raise errors.unknown_grantee("user_id" if user_id else "team_id")
+        current = repo.get_grant(conn, note_id, user_id, team_id)
+        old_role = current["role"] if current else None
+        if policy.leaves_no_owner(repo.owner_grants(conn, note_id), old_role, role):
+            raise errors.last_owner()
+        repo.set_grant(conn, note_id, user_id, team_id, role, current)
+        row = repo.get_grant(conn, note_id, user_id, team_id)
+    if current is None:
+        # No Location: the request's own URL names the new grant (RFC 9110 §15.3.2), and it has
+        # no GET to follow (DECISIONS row 16).
+        response.status_code = 201
+    return schemas.Grant.model_validate(dict(row))
+
+
+def _remove_grant(
+    conn: sqlite3.Connection,
+    caller: User,
+    note_id: str,
+    *,
+    user_id: str | None = None,
+    team_id: str | None = None,
+) -> None:
+    with db.write_transaction(conn):
+        _authorize(conn, note_id, caller, policy.Action.CHANGE_GRANTS)
+        current = repo.get_grant(conn, note_id, user_id, team_id)
+        if current is None:
+            raise errors.no_such_grant()
+        if policy.leaves_no_owner(repo.owner_grants(conn, note_id), current["role"], None):
+            raise errors.last_owner()
+        repo.delete_grant(conn, current["grant_id"])
+
+
+_GRANT_CREATED = {201: {"model": schemas.Grant, "description": "Created: there was no grant."}}
+
+
+@v1.get("/notes/{note_id}/grants")
+def list_grants(note_id: str, user: CurrentUser, conn: Conn) -> schemas.GrantList:
+    with db.read_transaction(conn):
+        _authorize(conn, note_id, user, policy.Action.LIST_GRANTS)
+        rows = repo.list_grants(conn, note_id)
+    return schemas.GrantList(items=[schemas.Grant.model_validate(dict(row)) for row in rows])
+
+
+@v1.put("/notes/{note_id}/grants/users/{user_id}", responses=_GRANT_CREATED)
+def set_user_grant(
+    note_id: str,
+    user_id: str,
+    payload: schemas.GrantChange,
+    response: Response,
+    user: CurrentUser,
+    conn: Conn,
+) -> schemas.Grant:
+    return _set_grant(conn, user, note_id, payload.role, response, user_id=user_id)
+
+
+@v1.put("/notes/{note_id}/grants/teams/{team_id}", responses=_GRANT_CREATED)
+def set_team_grant(
+    note_id: str,
+    team_id: str,
+    payload: schemas.GrantChange,
+    response: Response,
+    user: CurrentUser,
+    conn: Conn,
+) -> schemas.Grant:
+    return _set_grant(conn, user, note_id, payload.role, response, team_id=team_id)
+
+
+@v1.delete("/notes/{note_id}/grants/users/{user_id}", status_code=204)
+def remove_user_grant(note_id: str, user_id: str, user: CurrentUser, conn: Conn) -> None:
+    _remove_grant(conn, user, note_id, user_id=user_id)
+
+
+@v1.delete("/notes/{note_id}/grants/teams/{team_id}", status_code=204)
+def remove_team_grant(note_id: str, team_id: str, user: CurrentUser, conn: Conn) -> None:
+    _remove_grant(conn, user, note_id, team_id=team_id)
 
 
 def create_app(db_path: str | None = None) -> FastAPI:

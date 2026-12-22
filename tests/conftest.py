@@ -1,13 +1,10 @@
-import sqlite3
-import uuid
 from collections.abc import Callable, Iterator
-from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import repo
-from app.db import DEMO_TEAMS, DEMO_TOKENS, DEMO_USERS, connect, utc_now, write_transaction
+from app.db import DEMO_TEAMS, DEMO_TOKENS, DEMO_USERS, connect, write_transaction
 from app.main import create_app
 
 
@@ -41,19 +38,20 @@ def make_note(client, headers) -> Callable[..., dict]:
 
 
 @pytest.fixture
-def grant_team(db_path) -> Callable[[str, str, str], None]:
-    """Insert a team grant directly. The grants API arrives in slice 3."""
+def share(client, headers) -> Callable[..., dict]:
+    """Grant a user or team (by demo name) a role through the API, as the note's owner."""
 
-    def grant(note_id: str, team: str, role: str) -> None:
-        now = utc_now()
-        with closing(sqlite3.connect(db_path)) as conn, conn:
-            conn.execute(
-                "INSERT INTO grants (id, note_id, team_id, role, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (str(uuid.uuid4()), note_id, DEMO_TEAMS[team], role, now, now),
-            )
+    def put(note_id: str, grantee: str, role: str, owner: str = "ann") -> dict:
+        kind, ids = ("teams", DEMO_TEAMS) if grantee in DEMO_TEAMS else ("users", DEMO_USERS)
+        response = client.put(
+            f"/v1/notes/{note_id}/grants/{kind}/{ids[grantee]}",
+            json={"role": role},
+            headers=headers[owner],
+        )
+        assert response.status_code in (200, 201), response.text
+        return response.json()
 
-    return grant
+    return put
 
 
 @pytest.fixture

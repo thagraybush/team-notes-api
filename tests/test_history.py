@@ -22,9 +22,9 @@ def save_versions(client, headers, note_id, count, user="ann", start=1):
         assert response.status_code == 200, response.text
 
 
-def test_history_lists_every_saved_version_newest_first(client, headers, make_note, grant_team):
+def test_history_lists_every_saved_version_newest_first(client, headers, make_note, share):
     note = make_note("ann", title="Plan", body="v1")
-    grant_team(note["id"], "alpha", "editor")
+    share(note["id"], "alpha", "editor")
     save_versions(client, headers, note["id"], 1, user="bob")
     save_versions(client, headers, note["id"], 1, user="ann", start=2)
 
@@ -68,10 +68,10 @@ def test_history_holds_only_its_own_note(client, headers, make_note):
 
 
 def test_history_is_read_as_its_role_check_saw_it(
-    client, headers, make_note, grant_team, revoke_and_save_mid_request
+    client, headers, make_note, share, revoke_and_save_mid_request
 ):
     note = make_note("ann", body="before")
-    grant_team(note["id"], "beta", "viewer")  # cat
+    share(note["id"], "beta", "viewer")  # cat
     revoke_and_save_mid_request(note["id"], "beta")
     url = f"/v1/notes/{note['id']}/versions"
     items = client.get(url, headers=headers["cat"]).json()["items"]
@@ -95,9 +95,9 @@ def test_history_pages_without_gaps_or_repeats(client, headers, make_note):
     assert pages == [[7, 6, 5], [4, 3, 2], [1]]
 
 
-def test_every_reader_can_see_history_and_no_one_else(client, headers, make_note, grant_team):
+def test_every_reader_can_see_history_and_no_one_else(client, headers, make_note, share):
     note = make_note("ann")
-    grant_team(note["id"], "beta", "viewer")  # bob and cat
+    share(note["id"], "beta", "viewer")  # bob and cat
     url = f"/v1/notes/{note['id']}/versions"
     for reader in ("ann", "bob", "cat"):
         assert client.get(url, headers=headers[reader]).status_code == 200

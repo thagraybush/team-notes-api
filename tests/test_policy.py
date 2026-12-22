@@ -41,6 +41,24 @@ def test_every_role_can_read(role):
 
 
 @pytest.mark.parametrize(
+    "owner_grants, old_role, new_role, expected",
+    [
+        (1, "owner", None, True),
+        (1, "owner", "editor", True),
+        (1, "owner", "viewer", True),
+        (1, "owner", "owner", False),
+        (2, "owner", None, False),
+        (2, "owner", "viewer", False),
+        (1, "editor", None, False),
+        (1, None, "viewer", False),
+        (1, "viewer", "owner", False),
+    ],
+)
+def test_leaves_no_owner(owner_grants, old_role, new_role, expected):
+    assert policy.leaves_no_owner(owner_grants, old_role, new_role) is expected
+
+
+@pytest.mark.parametrize(
     "roles, expected",
     [
         ([], None),

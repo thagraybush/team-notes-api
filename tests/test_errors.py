@@ -75,3 +75,10 @@ def test_openapi_and_docs_are_served(client):
     assert client.get("/docs").status_code == 200
     paths = client.get("/openapi.json").json()["paths"]
     assert all(path.startswith("/v1/") for path in paths if path != "/health")
+
+
+def test_a_bad_cursor_422_has_an_errors_list_like_every_422(client, headers):
+    params = {"cursor": "not-a-cursor"}
+    response = client.get("/v1/notes", params=params, headers=headers["ann"])
+    body = assert_problem(response, 422)
+    assert body["errors"] == [{"loc": ["query", "cursor"], "msg": "The cursor is not valid."}]

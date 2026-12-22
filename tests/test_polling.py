@@ -28,9 +28,9 @@ def test_any_other_etag_gives_200_with_the_note(client, headers, make_note, if_n
     assert response.json() == note
 
 
-def test_a_save_is_visible_to_the_next_poll(client, headers, make_note, grant_team):
+def test_a_save_is_visible_to_the_next_poll(client, headers, make_note, share):
     note = make_note("ann", body="v1")
-    grant_team(note["id"], "alpha", "editor")
+    share(note["id"], "alpha", "editor")
     saved = client.patch(
         f"/v1/notes/{note['id']}",
         json={"body": "v2"},
@@ -72,10 +72,10 @@ def test_deleted_note_gets_404_not_304(client, headers, make_note, soft_delete):
 
 
 def test_a_fetch_returns_the_note_as_its_role_check_saw_it(
-    client, headers, make_note, grant_team, revoke_and_save_mid_request
+    client, headers, make_note, share, revoke_and_save_mid_request
 ):
     note = make_note("ann", body="before")
-    grant_team(note["id"], "beta", "viewer")  # cat
+    share(note["id"], "beta", "viewer")  # cat
     revoke_and_save_mid_request(note["id"], "beta")
     seen = fetch(client, headers["cat"], note["id"])
     assert seen.status_code == 200

@@ -48,3 +48,9 @@ def decide(role: str | None, action: Action) -> Decision:
     if needed is None or _RANK[role] < _RANK[needed]:
         return Decision.FORBIDDEN
     return Decision.ALLOW
+
+
+def leaves_no_owner(owner_grants: int, old_role: str | None, new_role: str | None) -> bool:
+    """Would changing one grant from old_role to new_role (None: removed) leave the note with no
+    owner grant (R10)? A team's owner grant counts, whoever is in the team (DECISIONS row 30)."""
+    return old_role == "owner" and new_role != "owner" and owner_grants <= 1

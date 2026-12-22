@@ -60,18 +60,18 @@ def test_default_limit_is_50(client, headers, make_note):
     assert body["next_cursor"] is not None
 
 
-def test_team_shared_note_is_listed_for_members_only(client, headers, make_note, grant_team):
+def test_team_shared_note_is_listed_for_members_only(client, headers, make_note, share):
     note = make_note("ann")
-    grant_team(note["id"], "alpha", "editor")
+    share(note["id"], "alpha", "editor")
     assert [i["id"] for i in client.get("/v1/notes", headers=headers["bob"]).json()["items"]] == [
         note["id"]
     ]
     assert client.get("/v1/notes", headers=headers["cat"]).json()["items"] == []
 
 
-def test_note_shared_twice_is_listed_once(client, headers, make_note, grant_team):
+def test_note_shared_twice_is_listed_once(client, headers, make_note, share):
     note = make_note("ann")
-    grant_team(note["id"], "alpha", "viewer")
+    share(note["id"], "alpha", "viewer")
     items = client.get("/v1/notes", headers=headers["ann"]).json()["items"]
     assert [item["id"] for item in items] == [note["id"]]
 
