@@ -165,8 +165,8 @@ curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN"
 
 ## Design choices I spent the most time on
 
-Every decision, with the alternative rejected and why, is in [DECISIONS.md](DECISIONS.md).
-These three took the most time.
+[DECISIONS.md](DECISIONS.md) records the decisions made slice by slice, each with the
+alternative rejected. These three took the most time.
 
 **1. No lost updates: versions and `If-Match`.** Several people work on the same note. Every
 save must name the version it was based on, in `If-Match`. The check is in the UPDATE's WHERE
@@ -179,22 +179,24 @@ with `If-None-Match`, which costs a bodiless 304 when nothing changed (R15), ins
 WebSockets, which would add a moving part the requirements don't need.
 
 **2. Who may do what: one policy module, and 404 before 403.** A grant gives one user or team
-the viewer, editor or owner role on one note, and the highest grant wins. Every rule is in
-`app/policy.py`, plain Python with no FastAPI or SQL, so the full table of roles against
-actions is tested on its own and again over HTTP. A caller with no role gets 404, never 403, so
-no response reveals that a note exists (R7). The one rule outside that module is which notes a
-list holds: the SQL decides it, because filtering in Python can't page, and a policy test pins
-that every role may read (row 19). I rejected checks spread through the routes, which drift
-apart, and an access-control library, which is more to learn than this table.
+the viewer, editor or owner role on one note, and the highest grant wins. Every single-note
+rule is in `app/policy.py`, plain Python with no FastAPI or SQL, so the full table of roles
+against actions is tested on its own and again over HTTP. A caller with no role gets 404, never
+403, so no response reveals that a note exists (R7). The one rule outside that module is which
+notes a list holds: the SQL decides it, because filtering in Python can't page, and a policy
+test pins that every role may read (row 19). I rejected checks spread through the routes, which
+drift apart, and an access-control library, which is more to learn than this table.
 
 **3. SQLite, with every write in one transaction.** One file and no other service, so a
 reviewer runs it with three commands. Each write is one `BEGIN IMMEDIATE` transaction holding
-the role check, the `If-Match` check, the write and the read-back (rows 9, 10 and 25). A grant
-removed between the check and the write can't let an edit through, and two owners removing each
-other can't leave a note with no owner (R10). WAL lets polling reads run during a write, and
-`synchronous=FULL` means a 2xx is on disk (R20). The cost is one writer at a time for the whole
-database; p95 is still a few milliseconds (R21). At scale this becomes Postgres, with grant
-changes locking only the note's row.
+its checks (role, `If-Match` on notes, or the owner count on grants), the write and any
+read-back (rows 9, 10 and 25). A grant removed between the check and the write can't let an
+edit through, and two owners removing each other can't leave a note with no owner (R10). WAL
+lets polling reads run during a write. `synchronous=FULL` puts each commit on disk before the
+2xx on Linux; on macOS `fullfsync` is left off to stay under the p95 target (R20, row 11). The
+cost is one writer at a time for the whole database. The p95 script sends one request at a
+time, so it doesn't measure writers waiting on each other. At scale this becomes Postgres, with
+grant changes locking only the note's row.
 
 ## What I'd change, add or stop doing with more time
 
@@ -204,7 +206,8 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 - SQLite to Postgres. Grant changes lock only the note's row (`SELECT ... FOR UPDATE`).
   Replicas serve the 30-second polls; writes go to the primary, and so does a read when the
-  replica is behind the version the app already holds.
+  replica is behind the version the app already holds (from its `If-None-Match`, or the 412's
+  `current_version`).
 - Demo tokens to real sign-in. `app/auth.py` checks the identity provider's tokens, and team
   memberships are copied from it, by a sync job (SCIM) or from the groups in the sign-in token.
   The queries that decide who can see or edit a note don't change. The last-owner rule then
@@ -223,8 +226,8 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 - Writing a new version for a save that changes nothing (R4 asks for one today). It fills the
   history with copies.
-- Keeping every version forever. A retention rule, such as every version for 30 days and one
-  a day after that, keeps history useful without unbounded growth.
+- Keeping every version forever (R13 keeps them all today). A retention rule, such as every
+  version for 30 days and one a day after that, keeps history useful without unbounded growth.
 
 ## How I built this
 
