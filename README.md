@@ -264,20 +264,15 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 ## How I built this
 
-Built from my earlier prototype of this service, one layer per pull request, with Claude Code.
+Built upon ideas of an earlier prototype service.
 
-- **Builder: Claude Code with Claude Opus 5.5.** It wrote the code and tests under the rules in
+- **Built with Claude Code (Claude Opus 5.5).** It wrote the code and tests under the rules in
   [CLAUDE.md](CLAUDE.md) and drafted REQUIREMENTS.md from my answers to its questions. I decided
   every requirement, assumption and tradeoff, read every diff and merged every pull request.
-- **Review subagent: Claude Opus 5.5.** A subagent with a fresh context
-  ([.claude/agents/adversarial-reviewer.md](.claude/agents/adversarial-reviewer.md)) reviewed
-  pull requests #2, #3, #5, #6 and #7. Its output is posted on each one as returned. At the
-  end, two more Opus 5.5 subagents checked every document against the code and mapped each
-  requirement to its tests; their reports are on #10.
-- **Second opinion: Antigravity on Gemini 4 Neon, high effort.** A different model family. It
-  reviewed pull requests #3, #5, #6 and #7, and then the whole repository; each review is posted
-  on its pull request (the whole-repository one on #5).
-- **Final review: Claude Fable 5.2.** The same subagent on Fable, over the whole repository,
-  posted on #5. Pull request #8 adds the tests it found missing.
+- **Reviewed by three models.** Claude Opus 5.5 (the adversarial reviewer in
+  [.claude/agents/adversarial-reviewer.md](.claude/agents/adversarial-reviewer.md)), Gemini 4
+  Neon in Antigravity and Claude Fable 5.2 reviewed the pull requests and the whole repository,
+  and Gemini and Fable each attacked a running server. Each review is posted on the pull request
+  it covers.
 - **Checks on the AI's work:** CI runs the tests on Python 3.11 and 3.14 for every pull request,
   and every finding got my call: fix, defer with a DECISIONS.md row, or reject.
