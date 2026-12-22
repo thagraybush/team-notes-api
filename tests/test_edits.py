@@ -38,10 +38,10 @@ def assert_problem(response, status):
 
 
 def test_save_with_current_etag_makes_the_next_version(
-    client, headers, make_note, grant_team, db_path
+    client, headers, make_note, share, db_path
 ):
     note = make_note("ann", title="Plan", body="v1")
-    grant_team(note["id"], "alpha", "editor")  # bob is in alpha
+    share(note["id"], "alpha", "editor")  # bob is in alpha
     response = save(client, headers["bob"], note["id"], {"body": "v2"}, '"1"')
     assert response.status_code == 200
     saved = response.json()
@@ -100,10 +100,10 @@ def test_stale_or_unusable_if_match_is_412_and_changes_nothing(
 
 
 def test_of_two_saves_from_one_version_only_the_first_lands(
-    client, headers, make_note, grant_team, db_path
+    client, headers, make_note, share, db_path
 ):
     note = make_note("ann", body="v1")
-    grant_team(note["id"], "alpha", "editor")
+    share(note["id"], "alpha", "editor")
     first = save(client, headers["ann"], note["id"], {"body": "Ann's"}, '"1"')
     second = save(client, headers["bob"], note["id"], {"body": "Bob's"}, '"1"')
     assert first.status_code == 200
@@ -115,10 +115,10 @@ def test_of_two_saves_from_one_version_only_the_first_lands(
 
 
 def test_of_two_saves_at_once_from_one_version_exactly_one_lands(
-    client, headers, make_note, grant_team, db_path
+    client, headers, make_note, share, db_path
 ):
     note = make_note("ann")
-    grant_team(note["id"], "alpha", "editor")  # bob
+    share(note["id"], "alpha", "editor")  # bob
     barrier = threading.Barrier(2, timeout=10)
 
     def save_at_once(user, version):
@@ -191,10 +191,10 @@ def test_invalid_change_is_422_before_any_note_check(client, headers, make_note)
 
 @pytest.mark.parametrize("if_match", [None, '"9"', '"1"'])
 def test_viewer_cannot_save_whatever_if_match_says(
-    client, headers, make_note, grant_team, if_match
+    client, headers, make_note, share, if_match
 ):
     note = make_note("ann")
-    grant_team(note["id"], "beta", "viewer")  # cat is in beta
+    share(note["id"], "beta", "viewer")  # cat is in beta
     assert_problem(save(client, headers["cat"], note["id"], {"body": "x"}, if_match), 403)
 
 
@@ -207,9 +207,9 @@ def test_no_role_gets_404_whatever_if_match_says(client, headers, make_note, if_
     assert hidden.json() == missing.json()
 
 
-def test_another_teams_grant_gives_no_access(client, headers, make_note, grant_team):
+def test_another_teams_grant_gives_no_access(client, headers, make_note, share):
     note = make_note("ann")
-    grant_team(note["id"], "alpha", "editor")  # cat is only in beta
+    share(note["id"], "alpha", "editor")  # cat is only in beta
     unknown = client.get(f"/v1/notes/{uuid.uuid4()}", headers=headers["cat"]).json()
     for response in (
         save(client, headers["cat"], note["id"], {"body": "x"}, '"1"'),
@@ -222,10 +222,10 @@ def test_another_teams_grant_gives_no_access(client, headers, make_note, grant_t
 
 
 def test_delete_needs_the_current_etag_then_hides_the_note_everywhere(
-    client, headers, make_note, grant_team, db_path
+    client, headers, make_note, share, db_path
 ):
     note = make_note("ann")
-    grant_team(note["id"], "alpha", "viewer")
+    share(note["id"], "alpha", "viewer")
     url = f"/v1/notes/{note['id']}"
 
     assert_problem(remove(client, headers["ann"], note["id"]), 428)
@@ -277,11 +277,11 @@ def test_a_delete_removes_only_its_own_note(client, headers, make_note):
     "role, user, status", [("editor", "bob", 403), ("viewer", "bob", 403), (None, "dan", 404)]
 )
 def test_only_an_owner_can_delete(
-    client, headers, make_note, grant_team, role, user, status, if_match
+    client, headers, make_note, share, role, user, status, if_match
 ):
     note = make_note("ann")
     if role:
-        grant_team(note["id"], "alpha", role)
+        share(note["id"], "alpha", role)
     assert_problem(remove(client, headers[user], note["id"], if_match), status)
     assert client.get(f"/v1/notes/{note['id']}", headers=headers["ann"]).status_code == 200
 

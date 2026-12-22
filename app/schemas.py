@@ -1,10 +1,12 @@
 from datetime import datetime
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 TITLE_MAX = 200
 BODY_MAX = 100_000
+# The same roles as app/policy.py's ROLES; tests/test_sharing.py checks they agree.
+Role = Literal["viewer", "editor", "owner"]
 
 
 class NoteCreate(BaseModel):
@@ -62,6 +64,26 @@ class NoteVersion(BaseModel):
 class NoteVersionList(BaseModel):
     items: list[NoteVersion]
     next_cursor: str | None
+
+
+class GrantChange(BaseModel):
+    """A PUT body: the role to give. The user or team is named in the path."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role
+
+
+class Grant(BaseModel):
+    type: Literal["user", "team"]
+    id: str
+    role: Role
+    created_at: datetime
+    updated_at: datetime
+
+
+class GrantList(BaseModel):
+    items: list[Grant]
 
 
 class Problem(BaseModel):

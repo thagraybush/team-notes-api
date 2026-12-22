@@ -141,3 +141,70 @@ def list_versions(
         " LIMIT ?",
         (note_id, before, before, limit),
     ).fetchall()
+
+
+def list_grants(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.Row]:
+    """Every grant on the note, oldest first. Not paged (DECISIONS row 18)."""
+    return conn.execute(
+        "SELECT CASE WHEN user_id IS NULL THEN 'team' ELSE 'user' END AS type,"
+        " coalesce(user_id, team_id) AS id, role, created_at, updated_at"
+        " FROM grants WHERE note_id = ? ORDER BY created_at, grants.id",
+        (note_id,),
+    ).fetchall()
+
+
+def get_grant(
+    conn: sqlite3.Connection, note_id: str, user_id: str | None, team_id: str | None
+) -> sqlite3.Row | None:
+    """The grant naming this user or this team (the other is None) on the note."""
+    # IS, not =, so the None side matches the grant's NULL column.
+    return conn.execute(
+        "SELECT grants.id AS grant_id,"
+        " CASE WHEN user_id IS NULL THEN 'team' ELSE 'user' END AS type,"
+        " coalesce(user_id, team_id) AS id, role, created_at, updated_at"
+        " FROM grants WHERE note_id = ? AND user_id IS ? AND team_id IS ?",
+        (note_id, user_id, team_id),
+    ).fetchone()
+
+
+def grantee_exists(conn: sqlite3.Connection, user_id: str | None, team_id: str | None) -> bool:
+    # A None ID compares as NULL, which matches no row.
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?)"
+        " OR EXISTS (SELECT 1 FROM teams WHERE id = ?)",
+        (user_id, team_id),
+    ).fetchone()[0] == 1
+
+
+def owner_grants(conn: sqlite3.Connection, note_id: str) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM grants WHERE note_id = ? AND role = 'owner'", (note_id,)
+    ).fetchone()[0]
+
+
+def set_grant(
+    conn: sqlite3.Connection,
+    note_id: str,
+    user_id: str | None,
+    team_id: str | None,
+    role: str,
+    current: sqlite3.Row | None,
+) -> None:
+    """Create the grant, or change the role of `current`. The same role again changes nothing,
+    not even updated_at, so a repeated PUT gives the same result."""
+    now = utc_now()
+    if current is None:
+        conn.execute(
+            "INSERT INTO grants (id, note_id, user_id, team_id, role, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), note_id, user_id, team_id, role, now, now),
+        )
+    else:
+        conn.execute(
+            "UPDATE grants SET role = ?, updated_at = ? WHERE id = ? AND role != ?",
+            (role, now, current["grant_id"], role),
+        )
+
+
+def delete_grant(conn: sqlite3.Connection, grant_id: str) -> None:
+    conn.execute("DELETE FROM grants WHERE id = ?", (grant_id,))

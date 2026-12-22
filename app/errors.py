@@ -46,6 +46,22 @@ def precondition_failed(current_version: int, current_etag: str) -> ProblemError
     )
 
 
+def unknown_grantee() -> ProblemError:
+    # Only an owner gets this far, so saying the ID is unknown reveals nothing about the note.
+    return ProblemError(422, "No user or team has this ID.")
+
+
+def no_such_grant() -> ProblemError:
+    # A different body from not_found(): the caller owns the note, so it exists for them.
+    return ProblemError(404, "This note has no grant for that user or team.")
+
+
+def last_owner() -> ProblemError:
+    return ProblemError(
+        409, "A note must keep at least one owner. Give someone else the owner role first."
+    )
+
+
 def unauthorized() -> ProblemError:
     return ProblemError(
         401, "A valid bearer token is required.", headers={"WWW-Authenticate": "Bearer"}
