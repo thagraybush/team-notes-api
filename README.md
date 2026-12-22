@@ -222,6 +222,8 @@ Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in D
 
 **Add**
 
+- Indexed, ranked search (SQLite FTS5, then Postgres tsvector with a GIN index) in place
+  of LIKE over the caller's notes (row 32).
 - History pages that list versions with titles and sizes, and fetch one version's body on its
   own, instead of up to 100 full bodies per page.
 - A reverse proxy for TLS, request size limits and rate limits (row 20); structured logs,

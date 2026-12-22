@@ -20,12 +20,15 @@ def test_search_matches_the_title_or_the_body_ignoring_case(client, headers, mak
 
 def test_search_never_shows_a_strangers_note_or_a_deleted_one(client, headers, make_note):
     make_note("ann", title="Ann's plan")
+    make_note("ann", title="Hidden", body="Ann's secret plan")
     make_note("dan", title="Dan's plan")
-    gone = make_note("dan", title="Old plan")
-    deleted = client.delete(
-        f"/v1/notes/{gone['id']}", headers={**headers["dan"], "If-Match": '"1"'}
-    )
-    assert deleted.status_code == 204
+    for title, body in (("Old plan", "Some text"), ("Removed", "Old secret plan")):
+        gone = make_note("dan", title=title, body=body)
+        deleted = client.delete(
+            f"/v1/notes/{gone['id']}", headers={**headers["dan"], "If-Match": '"1"'}
+        )
+        assert deleted.status_code == 204
+    # Body-only matches too, so the filters must hold for the body's LIKE as well as the title's.
     assert titles(search(client, headers["dan"], "plan")) == ["Dan's plan"]
 
 
