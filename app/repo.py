@@ -1,9 +1,13 @@
-"""All SQL. Parameterized only."""
+"""All SQL. Parameterized only.
+
+Writes run inside db.write_transaction(), opened by the route, so the policy check and the
+write it allows share one transaction and one write lock.
+"""
 
 import sqlite3
 import uuid
 
-from app.db import utc_now, write_transaction
+from app.db import utc_now
 
 
 def user_by_token_digest(conn: sqlite3.Connection, digest: str) -> sqlite3.Row | None:
@@ -30,23 +34,64 @@ def roles_on_note(conn: sqlite3.Connection, note_id: str, user_id: str) -> list[
 def create_note(conn: sqlite3.Connection, user_id: str, title: str, body: str) -> sqlite3.Row:
     note_id = str(uuid.uuid4())
     now = utc_now()
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT INTO notes (id, title, body, version, created_by, created_at,"
-            " updated_by, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?)",
-            (note_id, title, body, user_id, now, user_id, now),
-        )
-        conn.execute(
-            "INSERT INTO note_versions (note_id, version, title, body, saved_by, saved_at)"
-            " VALUES (?, 1, ?, ?, ?, ?)",
-            (note_id, title, body, user_id, now),
-        )
-        conn.execute(
-            "INSERT INTO grants (id, note_id, user_id, role, created_at, updated_at)"
-            " VALUES (?, ?, ?, 'owner', ?, ?)",
-            (str(uuid.uuid4()), note_id, user_id, now, now),
-        )
+    conn.execute(
+        "INSERT INTO notes (id, title, body, version, created_by, created_at,"
+        " updated_by, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?)",
+        (note_id, title, body, user_id, now, user_id, now),
+    )
+    _save_version(conn, note_id)
+    conn.execute(
+        "INSERT INTO grants (id, note_id, user_id, role, created_at, updated_at)"
+        " VALUES (?, ?, ?, 'owner', ?, ?)",
+        (str(uuid.uuid4()), note_id, user_id, now, now),
+    )
     return get_note(conn, note_id)
+
+
+def update_note(
+    conn: sqlite3.Connection,
+    note_id: str,
+    expected_version: int | None,
+    user_id: str,
+    title: str | None,
+    body: str | None,
+) -> bool:
+    """Save the change as the next version, only if the note is still at expected_version.
+
+    The version check is in the UPDATE itself, so of two saves based on the same version
+    exactly one changes a row (R12). None for title or body keeps it; None for
+    expected_version matches nothing.
+    """
+    changed = conn.execute(
+        "UPDATE notes SET title = coalesce(?, title), body = coalesce(?, body),"
+        " version = version + 1, updated_by = ?, updated_at = ?"
+        " WHERE id = ? AND version = ? AND deleted_at IS NULL",
+        (title, body, user_id, utc_now(), note_id, expected_version),
+    ).rowcount
+    if changed:
+        _save_version(conn, note_id)
+    return changed == 1
+
+
+def delete_note(conn: sqlite3.Connection, note_id: str, expected_version: int | None) -> bool:
+    """Mark the note deleted, only if it is still at expected_version. Its history stays."""
+    return (
+        conn.execute(
+            "UPDATE notes SET deleted_at = ?"
+            " WHERE id = ? AND version = ? AND deleted_at IS NULL",
+            (utc_now(), note_id, expected_version),
+        ).rowcount
+        == 1
+    )
+
+
+def _save_version(conn: sqlite3.Connection, note_id: str) -> None:
+    # Copied from the row just written, so a history entry always matches what was saved.
+    conn.execute(
+        "INSERT INTO note_versions (note_id, version, title, body, saved_by, saved_at)"
+        " SELECT id, version, title, body, updated_by, updated_at FROM notes WHERE id = ?",
+        (note_id,),
+    )
 
 
 def get_note(conn: sqlite3.Connection, note_id: str) -> sqlite3.Row | None:
@@ -78,4 +123,21 @@ def list_notes(
         " ORDER BY created_at DESC, id DESC"
         " LIMIT ?",
         (user_id, user_id, after_created, after_created, after_id, limit),
+    ).fetchall()
+
+
+def list_versions(
+    conn: sqlite3.Connection, note_id: str, before: int | None, limit: int
+) -> list[sqlite3.Row]:
+    """A note's saved versions, newest first, starting below the `before` version.
+
+    The caller's role check, in the same read transaction, already found the note, so
+    deleted_at isn't checked again here.
+    """
+    return conn.execute(
+        "SELECT version, title, body, saved_by, saved_at FROM note_versions"
+        " WHERE note_id = ? AND (? IS NULL OR version < ?)"
+        " ORDER BY version DESC"
+        " LIMIT ?",
+        (note_id, before, before, limit),
     ).fetchall()

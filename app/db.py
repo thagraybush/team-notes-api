@@ -117,6 +117,18 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     conn.execute("COMMIT")
 
 
+@contextmanager
+def read_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    # In WAL mode every read in one transaction sees the database as it was at the first read,
+    # so a role check and the read it allows see the same moment. Without it, a grant removed
+    # and a save made between the two would show that save to someone who had lost access.
+    conn.execute("BEGIN")
+    try:
+        yield conn
+    finally:
+        conn.execute("ROLLBACK")  # Nothing was written; this only ends the snapshot.
+
+
 def init_db(db_path: str) -> None:
     conn = connect(db_path)
     try:
