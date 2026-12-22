@@ -35,6 +35,7 @@ One line per decision, newest last.
 | 29 | A grant in responses | `type` (`user` or `team`), `id`, `role`, `created_at`, `updated_at` | `user_id` and `team_id`, one of them null, as stored (row 6) | It matches the `/grants/users/{id}` and `/grants/teams/{id}` paths, and an app never checks which field is set |
 | 30 | What the last-owner rule counts (R10) | Owner grants, not people: a team's owner grant counts even when the team has no members | Counting the people behind the owner grants | Teams change only through the seed data, so a team can't lose its members while the service runs. With a membership API, the rule would have to count the people behind the owner grants |
 | 31 | What can be shared | Only notes: every grant names one note | Grants that can point at any kind of resource | Notes are the only resource, and attachments are out of scope. Another kind, such as images or documents, would add a `resources` table that grants point at, with the files themselves in object storage |
+| 32 | Search (R3) | `q` on the note list: a substring test, `instr(lower(title), lower(?)) > 0` or the same on the body, after the same grant and delete filters and with the same cursor. 1 to 200 characters with no NUL, else 422. Case is ignored for ASCII letters only, because SQLite's `lower()` folds nothing else | `LIKE` with `%`, `_` and `\` escaped; SQLite FTS5 | `q` is plain text, so a pattern language only adds escaping, and it is slow on long text. Worst case, in process: 50 notes whose bodies are 100,000 `a`s, searched for 199 `a`s and a `b`. `LIKE` took 1,265 ms (median of 5) and `instr` 34 ms. FTS5 needs a second table kept in step with every save and delete. The search scans only the notes the caller can read, which is small for small teams |
 
 ## Indexes (R22)
 
@@ -49,10 +50,15 @@ One line per decision, newest last.
 | `tokens` primary key `token_sha256` | Identifying the caller |
 
 A user's note list starts from the two grants indexes and sorts only the notes that user can
-see, so its cost doesn't depend on how many notes exist in total.
+see, so its cost doesn't depend on how many notes exist in total. A search (`q`) filters those
+same notes with `instr`, so it too scans only what the caller can see (row 32).
 
 ## At scale (not built)
 
+- Search moves to an index in place of a scan of the caller's notes: FTS5 with its trigram
+  tokenizer, then Postgres `pg_trgm` with a GIN index. Both keep R3's match on any part of a
+  word. Ranked search (FTS5's default tokenizer, Postgres `tsvector`) would change R3 to
+  whole words (row 32).
 - On Postgres, the R10 transaction locks the note row with `SELECT ... FOR UPDATE`, so grant
   changes queue per note instead of for the whole database.
 - A reverse proxy caps request bodies (for example at 1 MB) and rate-limits anonymous callers,
