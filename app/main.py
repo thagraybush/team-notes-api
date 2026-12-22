@@ -96,7 +96,8 @@ def _decode_cursor(cursor: str, *types: type) -> list:
         and len(value) == len(types)
         and all(_cursor_value_ok(v, t) for v, t in zip(value, types))
     ):
-        raise ProblemError(422, "The cursor is not valid.")
+        message = "The cursor is not valid."
+        raise ProblemError(422, message, errors=[{"loc": ["query", "cursor"], "msg": message}])
     return value
 
 
