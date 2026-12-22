@@ -1,28 +1,40 @@
 # Shared Notes API
 
 The back end for a note-taking app shared across teams: notes, sharing with users and teams,
-version history, and saves that can't silently overwrite each other. FastAPI and SQLite.
-What it must do is in [REQUIREMENTS.md](REQUIREMENTS.md).
+version history, and saves that can't silently overwrite each other. FastAPI and SQLite, one
+process, no other services. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.md).
 
-## Quickstart
+## Run and test
 
-Needs Python 3.11 or newer.
+Needs Python 3.11 or newer. Set up once:
 
 ```sh
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+```
+
+Run (the API is at http://127.0.0.1:8000):
+
+```sh
 uvicorn app.main:app --reload
 ```
 
-The API is at http://127.0.0.1:8000, with interactive docs at http://127.0.0.1:8000/docs (use
-**Authorize** with a token below). On first start the service creates `./app.db` and seeds the
-demo users. Set `APP_DB_PATH` to use another file.
-
-Run the tests:
+Test (each test gets its own temporary database):
 
 ```sh
 pytest -q
 ```
+
+On first start the service creates `./app.db` and seeds the demo users below. Set `APP_DB_PATH`
+to use another file.
+
+**p95 (R21).** `python -m scripts.measure_p95` times 1,000 creates, fetches and updates of one
+note, in process, on a fresh database. It was measured on an Apple M3 Max (Python 3.14.7, SQLite
+3.53.4). On a quiet machine, each p95 was under 3 ms in three runs. With other jobs loading the
+Mac, runs gave 13 to 37 ms. Both are under the 100 ms target. That is without `fullfsync`: on
+macOS a plain fsync doesn't flush the drive's cache, and with `fullfsync` on, write p95 rose to
+24 to 107 ms (DECISIONS row 11). The script also prints the `httpx` deprecation warning that
+DECISIONS row 21 explains.
 
 ## Demo users
 
@@ -40,8 +52,161 @@ Demo data only: these tokens work against a local demo database and nothing else
 | alpha | `3a2abb2c-f4ee-451e-bc2c-9b15d035165c` |
 | beta | `0bdb4fb8-577c-47bb-b48f-6512ac6824ef` |
 
+## Assumptions
+
+The full list is in [REQUIREMENTS.md](REQUIREMENTS.md#assumptions). The ones that shape the API:
+
+- A note is a title (1 to 200 characters) and a plain-text body (up to 100,000).
+- The app saves on a click or a pause, not per keystroke. After a 412 it keeps the user's text,
+  fetches the latest version and lets the user merge. The server keeps no drafts.
+- The app polls the open note at least every 30 seconds, with `If-None-Match`.
+- Users, teams, memberships and tokens are seeded demo data. In production they come from the
+  identity provider.
+- A team's owner grant counts as an owner, so it can be a note's last owner.
+- Grant changes don't take `If-Match`: the version tracks the note's content, not who can see it.
+
+## API
+
+Every path under `/v1/` needs `Authorization: Bearer <token>`. The full contract, with every
+schema and response, is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi.json`); use
+**Authorize** there with a demo token.
+
+| Request | What it does | Needs |
+|---|---|---|
+| `POST /v1/notes` | Create a note: 201, version 1, an `ETag` | Any user |
+| `GET /v1/notes` | The notes you can read, newest first, paged by `cursor` (`limit` up to 100) | Any user |
+| `GET /v1/notes/{id}` | One note. `If-None-Match` with its current `ETag` gives 304 | Viewer |
+| `PATCH /v1/notes/{id}` | Change the title, the body or both. Needs `If-Match` | Editor |
+| `DELETE /v1/notes/{id}` | Soft delete. Needs `If-Match` | Owner |
+| `GET /v1/notes/{id}/versions` | Every saved version, newest first, paged | Viewer |
+| `GET /v1/notes/{id}/grants` | Who has which role | Owner |
+| `PUT /v1/notes/{id}/grants/users/{user_id}` | Give or change a role: `{"role": "editor"}` | Owner |
+| `DELETE /v1/notes/{id}/grants/users/{user_id}` | Remove a grant | Owner |
+| `PUT`, `DELETE /v1/notes/{id}/grants/teams/{team_id}` | The same for a team | Owner |
+| `GET /health` | Liveness, no token | Anyone |
+
+A role includes the ones below it (owner > editor > viewer), and the highest grant to you or
+your teams wins. With no role on a note you get 404, as if it didn't exist. With a role too low
+for the action you get 403. A missing `If-Match` gives 428 and an old one gives 412. Every error
+is `application/problem+json` (RFC 9457).
+
+## Try it with curl
+
+With the service running, paste these into bash or zsh in another terminal. `CODE` makes curl
+print only the status code.
+
 ```sh
-curl -X POST http://127.0.0.1:8000/v1/notes \
-  -H 'Authorization: Bearer demo-token-ann' -H 'Content-Type: application/json' \
-  -d '{"title": "Hello", "body": "First note"}'
+API=http://127.0.0.1:8000
+ANN='Authorization: Bearer demo-token-ann'
+BOB='Authorization: Bearer demo-token-bob'
+CAT='Authorization: Bearer demo-token-cat'
+JSON='Content-Type: application/json'
+BETA=0bdb4fb8-577c-47bb-b48f-6512ac6824ef
+CODE=(-s -o /dev/null -w '%{http_code}\n')
 ```
+
+ann creates a note and keeps its ID. Nobody else can see it yet, so for cat it doesn't exist:
+404.
+
+```sh
+NOTE=$(curl -s $API/v1/notes -H "$ANN" -H "$JSON" -d '{"title": "Plan", "body": "Draft"}' \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$CAT"
+```
+
+ann makes team beta (bob and cat) editors. The grant is new: 201.
+
+```sh
+curl "${CODE[@]}" -X PUT $API/v1/notes/$NOTE/grants/teams/$BETA -H "$ANN" -H "$JSON" \
+  -d '{"role": "editor"}'
+```
+
+bob and cat both edit version 1. bob saves first and makes version 2: 200. cat's save is
+refused and changes nothing: 412, with the current version, so her app can fetch it and merge.
+
+```sh
+curl "${CODE[@]}" -X PATCH $API/v1/notes/$NOTE -H "$BOB" -H "$JSON" -H 'If-Match: "1"' \
+  -d '{"body": "Bob was here"}'
+curl -s -i -w '\n' -X PATCH $API/v1/notes/$NOTE -H "$CAT" -H "$JSON" -H 'If-Match: "1"' \
+  -d '{"body": "Cat was here"}'
+```
+
+```text
+HTTP/1.1 412 Precondition Failed
+etag: "2"
+content-type: application/problem+json
+(other headers left out)
+
+{"type":"about:blank","title":"Precondition Failed","status":412,"detail":"The note has changed since the version in If-Match. Fetch it, merge and save again.","current_version":2}
+```
+
+ann's app polls with the `ETag` it holds. "1" is out of date, so she gets the note: 200. "2" is
+current: 304, with no body.
+
+```sh
+curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN" -H 'If-None-Match: "1"'
+curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN" -H 'If-None-Match: "2"'
+```
+
+The history keeps both saves, newest first, and cat can read it.
+
+```sh
+curl -s $API/v1/notes/$NOTE/versions -H "$CAT" | python3 -m json.tool
+```
+
+Only an owner can delete: cat gets 403 and ann gets 204. After that the note is 404 for
+everyone.
+
+```sh
+curl "${CODE[@]}" -X DELETE $API/v1/notes/$NOTE -H "$CAT" -H 'If-Match: "2"'
+curl "${CODE[@]}" -X DELETE $API/v1/notes/$NOTE -H "$ANN" -H 'If-Match: "2"'
+curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN"
+```
+
+## Decisions and tradeoffs
+
+Every decision, with the alternative rejected and why, is in [DECISIONS.md](DECISIONS.md). The
+main ones:
+
+- Who may do what is decided in one plain-Python module, `app/policy.py`, tested on its own.
+  The routes ask it; nothing else decides, except which notes a list holds, which the SQL
+  decides and a policy test pins (row 19).
+- A note the caller can't read is 404, never 403, so no response reveals that it exists (R7).
+- A save checks the version in the UPDATE's WHERE clause, so of two saves based on the same
+  version exactly one succeeds, and the other gets 412 (R12).
+- SQLite in WAL mode, one connection per request, and every write is one `BEGIN IMMEDIATE`
+  transaction. That makes the last-owner rule safe when two owners change grants at once
+  (rows 9 to 11).
+- Only notes can be shared (row 31).
+
+## What I'd do next for production
+
+Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in DECISIONS.md.
+
+- Real identity: `app/auth.py` checks the identity provider's tokens, and team memberships are
+  copied from it into the `memberships` table, by a sync job (SCIM) or from the groups in the
+  sign-in token. The queries that decide who can see or edit a note don't change. The
+  last-owner rule would then count people, not grants (row 30).
+- Postgres instead of SQLite, locking only the note's row for grant changes. Replicas serve
+  the 30-second polls; writes go to the primary. When the replica is behind the version the app
+  already holds (its `If-None-Match`, or the 412's `current_version`), the read goes to the
+  primary.
+- A reverse proxy for TLS, request size limits and rate limits (row 20).
+- History pages that list versions without their full bodies.
+- A tested container image (row 17), structured logs, metrics and request IDs.
+
+## How I built this
+
+Built from my earlier prototype of this service, one layer per pull request, with Claude Code.
+
+- **Builder: Claude Code with Claude Opus 5.5.** It wrote the code and tests under the rules in
+  [CLAUDE.md](CLAUDE.md) and drafted REQUIREMENTS.md from my answers to its questions. I decided
+  every requirement, assumption and tradeoff, read every diff and merged every pull request.
+- **Review subagent: Claude Opus 5.5.** A subagent with a fresh context
+  ([.claude/agents/adversarial-reviewer.md](.claude/agents/adversarial-reviewer.md)) reviewed the
+  concurrency and sharing pull requests; its output is posted on each one as returned.
+- **Second opinion: Gemini, in Antigravity.** A different model family, checking the pull
+  requests in parallel.
+- **Final review: Claude Fable 5.2.** The same subagent on Fable, over the whole repository.
+- **Checks on the AI's work:** CI runs the tests on Python 3.11 and 3.14 for every pull request,
+  and every finding got my call: fix, defer with a DECISIONS.md row, or reject.

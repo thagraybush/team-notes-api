@@ -30,8 +30,10 @@ No Dockerfile (DECISIONS row 17).
 ```
 app/main.py      app factory and routes
 app/auth.py      identity: bearer token -> user (one dependency, swappable for OIDC)
-app/policy.py    authorization: the only place that decides who may do what. Plain Python, no
-                 FastAPI or SQL imports, so it can be tested (and explained) on its own
+app/policy.py    authorization: the only place that decides who may do what, except which notes
+                 a list holds (the SQL decides that, and a policy test pins it; DECISIONS
+                 row 19). Plain Python, no FastAPI or SQL imports, so it can be tested (and
+                 explained) on its own
 app/db.py        connection, schema, seed data
 app/repo.py      SQL, parameterized only
 app/schemas.py   Pydantic request and response models
@@ -69,7 +71,8 @@ pytest.ini       test paths, and the repo root on the import path so tests impor
 - JSON. Paths start with `/v1/`. `GET /health` needs no token.
 - **Identity:** `Authorization: Bearer <token>`. Seeded demo tokens, stored as SHA-256 digests.
   Missing or unknown token: 401 with `WWW-Authenticate: Bearer`.
-- **Authorization:** deny by default, decided in `app/policy.py` only.
+- **Authorization:** deny by default, decided in `app/policy.py` only, except which notes a list
+  holds (DECISIONS row 19).
   - The caller can't read the resource: **404** (don't reveal that it exists).
   - The caller can read it but can't do this action: **403**.
 - **Errors:** RFC 9457 `application/problem+json` for every error, including 401, 404 and 422.
@@ -99,6 +102,6 @@ pytest.ini       test paths, and the repo root on the import path so tests impor
 ## Never
 
 - Commit secrets, real email addresses or personal data. Demo tokens are labeled as demo.
-- Copy the assessment prompt into the repo word for word. REQUIREMENTS.md is a checklist in
-  Craig's own words.
+- Copy the assessment prompt into the repo word for word. REQUIREMENTS.md is a checklist
+  drafted by Claude Code from Craig's answers to its questions; Craig decided every item.
 - Leave a failing test on a branch you hand back.
