@@ -6,7 +6,7 @@ REQUIREMENTS.md says what the service must do.
 
 - **Craig is the engineer of record.** He decides requirements, assumptions, design and
   tradeoffs, reads every diff, and merges.
-- **Claude Code implements one slice at a time**, opens a pull request, and stops. It never
+- **Claude Code implements one step at a time**, opens a pull request, and stops. It never
   merges, never pushes to `main`, and asks before adding a dependency.
 
 ## Stack
@@ -88,7 +88,7 @@ pytest.ini       test paths, and the repo root on the import path so tests impor
   and shares.
 - **SQL:** parameterized queries only; never build SQL with f-strings or `+`.
 
-## Workflow for every slice
+## Workflow for every pull request
 
 1. Branch `slice-<n>-<short-name>` from an up-to-date `main`.
 2. Implement with tests. Run `pytest -q` and keep the summary line.

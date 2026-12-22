@@ -4,6 +4,15 @@ The back end for a note-taking app shared across teams: notes, sharing with user
 version history, and saves that can't silently overwrite each other. FastAPI and SQLite, one
 process, no other services. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.md).
 
+## How I scoped it
+
+I started from what the service is for: small teams capture notes and work on them together.
+So three things must never go wrong: someone sees a note they shouldn't, a save silently erases
+someone else's, or a change can't be traced. Those became the numbered requirements in
+[REQUIREMENTS.md](REQUIREMENTS.md), and each pull request names the ones it covers and how they
+were checked. Where the brief said nothing, I wrote down an assumption instead of guessing in
+code. What's out, and why, is in [Out of scope](REQUIREMENTS.md#out-of-scope).
+
 ## Run and test
 
 Needs Python 3.11 or newer. Set up once:
@@ -29,13 +38,15 @@ pytest -q
 On first start the service creates `./app.db` and seeds the demo users below. Set `APP_DB_PATH`
 to use another file.
 
-**p95 (R21).** `python -m scripts.measure_p95` times 1,000 creates, fetches and updates of one
-note, in process, on a fresh database. It was measured on an Apple M3 Max (Python 3.14.7, SQLite
-3.53.4). On a quiet machine, each p95 was under 3 ms in three runs. With other jobs loading the
-Mac, runs gave 13 to 37 ms. Both are under the 100 ms target. That is without `fullfsync`: on
-macOS a plain fsync doesn't flush the drive's cache, and with `fullfsync` on, write p95 rose to
-24 to 107 ms (DECISIONS row 11). The script also prints the `httpx` deprecation warning that
-DECISIONS row 21 explains.
+**p95 (R21).** The target is that 95 of every 100 requests answer in under 100 ms. `python -m
+scripts.measure_p95` creates 1,000 notes, then fetches and updates each one, one request at a time,
+in process, on a fresh database. Each access-log line is built but not printed. It was measured on
+an Apple M3 Max (Python 3.14.7, SQLite 3.53.4). With little else running, each p95 was under 3.5 ms
+in three runs (create 2.88 to 3.32 ms, fetch 2.17 to 2.25 ms, update 2.71 to 2.87 ms). Before the
+access log, with other jobs loading the Mac, runs gave 13 to 37 ms. Both are under the 100 ms
+target. That is without `fullfsync`: on macOS a plain fsync doesn't flush the drive's cache, and
+with `fullfsync` on, write p95 rose to 24 to 107 ms (DECISIONS row 11). The script also prints the
+`httpx` deprecation warning that DECISIONS row 21 explains.
 
 ## Demo users
 
@@ -76,7 +87,7 @@ schema and response, is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi
 |---|---|---|
 | `POST /v1/notes` | Create a note: 201, version 1, an `ETag` | Any user |
 | `GET /v1/notes` | The notes you can read, newest first, paged by `cursor` (`limit` up to 100). `q` keeps those whose title or body contains it, ignoring case for ASCII letters | Any user |
-| `GET /v1/notes/{id}` | One note. `If-None-Match` with its current `ETag` gives 304 | Viewer |
+| `GET /v1/notes/{id}` | One note. `If-None-Match` with its current `ETag` gives 304 (nothing changed) | Viewer |
 | `PATCH /v1/notes/{id}` | Change the title, the body or both. Needs `If-Match` | Editor |
 | `DELETE /v1/notes/{id}` | Soft delete. Needs `If-Match` | Owner |
 | `GET /v1/notes/{id}/versions` | Every saved version, newest first, paged | Viewer |
@@ -86,11 +97,13 @@ schema and response, is at http://127.0.0.1:8000/docs (or `/redoc`, or `/openapi
 | `PUT`, `DELETE /v1/notes/{id}/grants/teams/{team_id}` | The same for a team | Owner |
 | `GET /health` | Liveness, no token | Anyone |
 
-A role includes the ones below it (owner > editor > viewer), and the highest grant to you or
-your teams wins. With no role on a note you get 404, as if it didn't exist. With a role too low
-for the action you get 403. A missing `If-Match` gives 428 and an old one gives 412. Every error
-is `application/problem+json` (RFC 9457). Every response, errors included, carries
-`X-Request-ID`: yours if it is 1 to 64 letters, digits, `.`, `_` or `-`, otherwise a new UUID.
+A role includes the ones below it (owner > editor > viewer), and the highest grant to you or your
+teams wins. With no role on a note you get 404, as if it didn't exist. With a role too low for the
+action you get 403 (not allowed). A save or delete must say which version it started from, in
+`If-Match`. Without it you get 428; if someone saved first, you get 412. Removing or lowering a
+note's last owner gives 409, because it would leave the note with no owner. Every error is
+`application/problem+json` (RFC 9457). Every response, errors included, carries `X-Request-ID`:
+yours if it is 1 to 64 letters, digits, `.`, `_` or `-`, otherwise a new UUID.
 
 ## Try it with curl
 
@@ -143,7 +156,7 @@ content-type: application/problem+json
 ```
 
 ann's app polls with the `ETag` it holds. "1" is out of date, so she gets the note: 200. "2" is
-current: 304, with no body.
+current, so nothing changed: 304, with no body.
 
 ```sh
 curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN" -H 'If-None-Match: "1"'
@@ -174,38 +187,47 @@ curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN"
 
 ## Design choices I spent the most time on
 
-[DECISIONS.md](DECISIONS.md) records the decisions made slice by slice, each with the
-alternative rejected. These three took the most time.
+[DECISIONS.md](DECISIONS.md) records each decision as it was made, with the alternative
+rejected. These three took the most time.
 
-**1. No lost updates: versions and `If-Match`.** Several people work on the same note. Every
-save must name the version it was based on, in `If-Match`. The check is in the UPDATE's WHERE
-clause, so of two saves based on the same version exactly one wins; the other gets 412 with the
-current version, and the app lets that user merge (R12). A missing header is 428, so a client
-can't skip the check by accident. I rejected locking a note while someone edits it, because
-locks go stale when a client disappears, and last-write-wins, because it loses work without
-telling anyone. The cost is that the app must handle a 412. Readers stay current by polling
-with `If-None-Match`, which costs a bodiless 304 when nothing changed (R15), instead of
-WebSockets, which would add a moving part the requirements don't need.
+**1. No lost updates: versions and `If-Match`.** Two people can open the same note and both
+press save. Without a check, the second save silently erases the first. Here every save says
+which version it started from, and if someone saved first, the second gets a 412 ("someone
+changed this; here's the latest") and the app helps that person merge.
 
-**2. Who may do what: one policy module, and 404 before 403.** A grant gives one user or team
-the viewer, editor or owner role on one note, and the highest grant wins. Every single-note
-rule is in `app/policy.py`, plain Python with no FastAPI or SQL, so the full table of roles
-against actions is tested on its own and again over HTTP. A caller with no role gets 404, never
-403, so no response reveals that a note exists (R7). The one rule outside that module is which
+The version goes in `If-Match`. The check is in the UPDATE's WHERE clause, so of two saves based on
+the same version exactly one wins; the other gets 412 with the current version (R12). A save
+without the header gets 428, so a client can't skip the check by accident. I rejected locking a
+note while someone edits it, because locks go stale when a client disappears, and last-write-wins,
+because it loses work without telling anyone. The cost is that the app must handle a 412. Readers
+stay current by polling with `If-None-Match`, which costs a bodiless 304 when nothing changed
+(R15), instead of WebSockets, which would add a moving part the requirements don't need.
+
+**2. Who may do what: one policy module, and 404 before 403.** Who can see or change a note is
+decided in one place, so every endpoint follows the same rules. Someone with no access gets the
+same 404 as for a note that doesn't exist, so the API never confirms a note is there.
+
+A grant gives one user or team the viewer, editor or owner role on one note, and the highest
+grant wins. Every single-note rule is in `app/policy.py`, plain Python with no FastAPI or SQL,
+so the full table of roles against actions is tested on its own and again over HTTP. A caller
+with no role gets 404, never 403 (R7); 403 is only for someone who can read the note but not do
+this to it. The one rule outside that module is which
 notes a list holds: the SQL decides it, because filtering in Python can't page, and a policy
 test pins that every role may read (row 19). I rejected checks spread through the routes, which
 drift apart, and an access-control library, which is more to learn than this table.
 
-**3. SQLite, with every write in one transaction.** One file and no other service, so a
-reviewer runs it with three commands. Each write is one `BEGIN IMMEDIATE` transaction holding
-its checks (role, `If-Match` on notes, or the owner count on grants), the write and any
-read-back (rows 9, 10 and 25). A grant removed between the check and the write can't let an
-edit through, and two owners removing each other can't leave a note with no owner (R10). WAL
-lets polling reads run during a write. `synchronous=FULL` puts each commit on disk before the
-2xx on Linux; on macOS `fullfsync` is left off to stay under the p95 target (R20, row 11). The
-cost is one writer at a time for the whole database. The p95 script sends one request at a
-time, so it doesn't measure writers waiting on each other. At scale this becomes Postgres, with
-grant changes locking only the note's row.
+**3. SQLite, with every write in one transaction.** One database file and no other services, so
+a reviewer runs it with three commands. Each save happens completely or not at all, and on Linux
+it is on disk before the app is told it worked.
+
+Each write is one `BEGIN IMMEDIATE` transaction holding its checks (role, `If-Match` on notes, or
+the owner count on grants), the write and any read-back (rows 9, 10 and 25). A grant removed
+between the check and the write can't let an edit through, and two owners removing each other can't
+leave a note with no owner (R10). Reads don't wait for a write: WAL lets the polling reads run
+during one. `synchronous=FULL` gives the on-disk promise above on Linux; on macOS `fullfsync` is
+left off to stay under the p95 target (R20, row 11). The cost is one writer at a time for the whole
+database. The p95 script sends one request at a time, so it doesn't measure writers waiting on each
+other. At scale this becomes Postgres, with grant changes locking only the note's row.
 
 ## What I'd change, add or stop doing with more time
 
@@ -246,10 +268,12 @@ Built from my earlier prototype of this service, one layer per pull request, wit
   [CLAUDE.md](CLAUDE.md) and drafted REQUIREMENTS.md from my answers to its questions. I decided
   every requirement, assumption and tradeoff, read every diff and merged every pull request.
 - **Review subagent: Claude Opus 5.5.** A subagent with a fresh context
-  ([.claude/agents/adversarial-reviewer.md](.claude/agents/adversarial-reviewer.md)) reviewed the
-  concurrency and sharing pull requests; its output is posted on each one as returned.
-- **Second opinion: Gemini, in Antigravity.** A different model family, checking the pull
-  requests in parallel.
-- **Final review: Claude Fable 5.2.** The same subagent on Fable, over the whole repository.
+  ([.claude/agents/adversarial-reviewer.md](.claude/agents/adversarial-reviewer.md)) reviewed
+  pull requests #2, #3, #5, #6 and #7. Its output is posted on each one as returned.
+- **Second opinion: Antigravity on Gemini 4 Neon, high effort.** A different model family. It
+  reviewed pull requests #3, #5, #6 and #7, and then the whole repository; each review is posted
+  on its pull request (the whole-repository one on #5).
+- **Final review: Claude Fable 5.2.** The same subagent on Fable, over the whole repository,
+  posted on #5. Pull request #8 adds the tests it found missing.
 - **Checks on the AI's work:** CI runs the tests on Python 3.11 and 3.14 for every pull request,
   and every finding got my call: fix, defer with a DECISIONS.md row, or reject.

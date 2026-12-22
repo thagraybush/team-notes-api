@@ -47,15 +47,16 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 - **R9** An owner can list all of a note's grants in one response, not paged (DECISIONS row
   18). Editors and viewers get 403.
 - **R10** A note always has at least one owner grant. Removing or downgrading the last one is
-  refused with 409 and changes nothing. This holds even when two owners change grants at the
-  same time.
+  refused with 409 (it would leave the note with no owner) and changes nothing. This holds
+  even when two owners change grants at the same time.
 - **R11** The highest grant wins. A user with a viewer grant who is in a team with an editor
   grant can edit. Removing a user's own grant leaves any access they have through a team.
 
 ### Concurrent edits
 
-- **R12** Update and delete need `If-Match` with the note's current `ETag`. Missing gives 428.
-  Not current gives 412 and changes nothing. The 412 problem body states the current version
+- **R12** Update and delete need `If-Match` with the note's current `ETag`. Missing gives 428
+  (the save didn't say which version it started from). Not current gives 412 (someone saved
+  first) and changes nothing. The 412 problem body states the current version
   and the response carries the current `ETag`, so the app can keep the user's text. The version
   check and the write are one statement, so of two saves based on the same version exactly one
   succeeds.
@@ -71,8 +72,9 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 ### Seeing changes
 
 - **R15** Fetching a note with `If-None-Match` that matches its current `ETag` (compared as
-  RFC 9110 says; DECISIONS row 23) gives 304 with no body. Any other fetch gives 200 with the
-  latest saved version: a change is visible to the next fetch as soon as its save returns.
+  RFC 9110 says; DECISIONS row 23) gives 304 (nothing changed) with no body. Any other fetch
+  gives 200 with the latest saved version: a change is visible to the next fetch as soon as
+  its save returns.
   Single-note responses carry `Cache-Control: private, no-cache`, so no cache serves an old copy
   without asking.
 - **R16** Only a user who can read the note ever gets a 304. Anyone else gets 404 (R7), whatever
@@ -120,7 +122,7 @@ once. The demo runs on one machine with one SQLite file.
   made each one.
 - **R27** The README says what I would change, add or stop doing with more time.
 - **R28** The repository is public and holds all the source code and tests. Its history is one
-  pull request per slice, each with green CI before it merges.
+  pull request per step, each with green CI before it merges.
 
 ## Assumptions
 
@@ -151,16 +153,27 @@ once. The demo runs on one machine with one SQLite file.
 
 ## Out of scope
 
-- Live co-editing, cursors and presence.
-- Rollback to an earlier version.
-- Rich text and attachments.
-- A front end.
-- Real single sign-on. Demo bearer tokens stand in for it.
-- Managing users, teams or memberships through the API.
-- Agent (on-behalf-of) access.
-- Editors re-sharing a note.
-- Keeping refused edits as server-side drafts.
-- Ranked or word-based search, tags and folders.
-- Undeleting or purging deleted notes.
-- Issuing, expiring or rotating tokens.
-- Letting readers see who has access to a note (later; owners only for now, R9).
+- Live co-editing, cursors and presence: a different product. For small teams, a 412 and a
+  merge in the app are enough.
+- Rollback to an earlier version: every version is kept (R13), so an app can bring one back by
+  saving its text again.
+- Rich text and attachments: the body is plain text, which can hold Markdown. Files need
+  storage outside the database.
+- A front end: this is the back end; any app can use the API.
+- Real single sign-on. Demo bearer tokens stand in for it: identity is one dependency in
+  `app/auth.py`, which a check of the identity provider's tokens replaces (Assumptions).
+- Managing users, teams or memberships through the API: the identity provider owns them
+  (Assumptions; DECISIONS rows 14 and 30).
+- Agent (on-behalf-of) access: it needs tokens that name both the agent and the person, and
+  those come from the identity provider.
+- Editors re-sharing a note: only owners decide who sees a note, so access never spreads
+  further than an owner chose.
+- Keeping refused edits as server-side drafts: after a 412 the app still has the user's text
+  and merges it on the device (Assumptions).
+- Ranked or word-based search, tags and folders: finding text anywhere in a title or body is
+  enough for a small team's notes (DECISIONS row 32). Indexed search is under "At scale".
+- Undeleting or purging deleted notes: a deleted note stays in the database, so undelete can be
+  added later; purging belongs with the retention rule under "Stop" in the README.
+- Issuing, expiring or rotating tokens: the identity provider's job. The demo tokens are seeded.
+- Letting readers see who has access to a note: later. Owners only for now (R9), because
+  showing less is the safer default (DECISIONS row 2).
