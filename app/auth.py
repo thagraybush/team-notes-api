@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app import repo
@@ -24,6 +24,7 @@ class User:
 
 
 def current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     conn: Annotated[sqlite3.Connection, Depends(get_conn)],
 ) -> User:
@@ -32,4 +33,6 @@ def current_user(
     row = repo.user_by_token_digest(conn, token_digest(credentials.credentials))
     if row is None:
         raise unauthorized()
+    # For the access log, which knows the caller only through the request (app/requestlog.py).
+    request.state.user_id = row["id"]
     return User(id=row["id"], name=row["name"])
