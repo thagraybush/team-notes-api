@@ -46,9 +46,11 @@ def precondition_failed(current_version: int, current_etag: str) -> ProblemError
     )
 
 
-def unknown_grantee() -> ProblemError:
+def unknown_grantee(field: str) -> ProblemError:
     # Only an owner gets this far, so saying the ID is unknown reveals nothing about the note.
-    return ProblemError(422, "No user or team has this ID.")
+    # The errors list matches a validation 422's, so a client reads every 422 the same way.
+    message = "No user or team has this ID."
+    return ProblemError(422, message, errors=[{"loc": ["path", field], "msg": message}])
 
 
 def no_such_grant() -> ProblemError:

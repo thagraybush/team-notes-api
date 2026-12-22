@@ -166,6 +166,10 @@ def test_granting_to_an_unknown_user_or_team_is_422(client, headers, make_note, 
         f"/v1/notes/{note['id']}/grants/{path}", json={"role": "viewer"}, headers=headers["ann"]
     )
     assert_problem(response, 422)
+    field = "user_id" if path.startswith("users/") else "team_id"
+    assert response.json()["errors"] == [
+        {"loc": ["path", field], "msg": "No user or team has this ID."}
+    ]
     assert grants(client, headers, note["id"]) == [("user", DEMO_USERS["ann"], "owner")]
 
 

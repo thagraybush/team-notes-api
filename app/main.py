@@ -224,7 +224,7 @@ def _set_grant(
         _authorize(conn, note_id, caller, policy.Action.CHANGE_GRANTS)
         # After the role check, so only an owner can learn whether an ID exists.
         if not repo.grantee_exists(conn, user_id, team_id):
-            raise errors.unknown_grantee()
+            raise errors.unknown_grantee("user_id" if user_id else "team_id")
         current = repo.get_grant(conn, note_id, user_id, team_id)
         old_role = current["role"] if current else None
         if policy.leaves_no_owner(repo.owner_grants(conn, note_id), old_role, role):
