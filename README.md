@@ -163,37 +163,68 @@ curl "${CODE[@]}" -X DELETE $API/v1/notes/$NOTE -H "$ANN" -H 'If-Match: "2"'
 curl "${CODE[@]}" $API/v1/notes/$NOTE -H "$ANN"
 ```
 
-## Decisions and tradeoffs
+## Design choices I spent the most time on
 
-Every decision, with the alternative rejected and why, is in [DECISIONS.md](DECISIONS.md). The
-main ones:
+Every decision, with the alternative rejected and why, is in [DECISIONS.md](DECISIONS.md).
+These three took the most time.
 
-- Who may do what is decided in one plain-Python module, `app/policy.py`, tested on its own.
-  The routes ask it; nothing else decides, except which notes a list holds, which the SQL
-  decides and a policy test pins (row 19).
-- A note the caller can't read is 404, never 403, so no response reveals that it exists (R7).
-- A save checks the version in the UPDATE's WHERE clause, so of two saves based on the same
-  version exactly one succeeds, and the other gets 412 (R12).
-- SQLite in WAL mode, one connection per request, and every write is one `BEGIN IMMEDIATE`
-  transaction. That makes the last-owner rule safe when two owners change grants at once
-  (rows 9 to 11).
-- Only notes can be shared (row 31).
+**1. No lost updates: versions and `If-Match`.** Several people work on the same note. Every
+save must name the version it was based on, in `If-Match`. The check is in the UPDATE's WHERE
+clause, so of two saves based on the same version exactly one wins; the other gets 412 with the
+current version, and the app lets that user merge (R12). A missing header is 428, so a client
+can't skip the check by accident. I rejected locking a note while someone edits it, because
+locks go stale when a client disappears, and last-write-wins, because it loses work without
+telling anyone. The cost is that the app must handle a 412. Readers stay current by polling
+with `If-None-Match`, which costs a bodiless 304 when nothing changed (R15), instead of
+WebSockets, which would add a moving part the requirements don't need.
 
-## What I'd do next for production
+**2. Who may do what: one policy module, and 404 before 403.** A grant gives one user or team
+the viewer, editor or owner role on one note, and the highest grant wins. Every rule is in
+`app/policy.py`, plain Python with no FastAPI or SQL, so the full table of roles against
+actions is tested on its own and again over HTTP. A caller with no role gets 404, never 403, so
+no response reveals that a note exists (R7). The one rule outside that module is which notes a
+list holds: the SQL decides it, because filtering in Python can't page, and a policy test pins
+that every role may read (row 19). I rejected checks spread through the routes, which drift
+apart, and an access-control library, which is more to learn than this table.
+
+**3. SQLite, with every write in one transaction.** One file and no other service, so a
+reviewer runs it with three commands. Each write is one `BEGIN IMMEDIATE` transaction holding
+the role check, the `If-Match` check, the write and the read-back (rows 9, 10 and 25). A grant
+removed between the check and the write can't let an edit through, and two owners removing each
+other can't leave a note with no owner (R10). WAL lets polling reads run during a write, and
+`synchronous=FULL` means a 2xx is on disk (R20). The cost is one writer at a time for the whole
+database; p95 is still a few milliseconds (R21). At scale this becomes Postgres, with grant
+changes locking only the note's row.
+
+## What I'd change, add or stop doing with more time
 
 Most of these have a line under [At scale](DECISIONS.md#at-scale-not-built) in DECISIONS.md.
 
-- Real identity: `app/auth.py` checks the identity provider's tokens, and team memberships are
-  copied from it into the `memberships` table, by a sync job (SCIM) or from the groups in the
-  sign-in token. The queries that decide who can see or edit a note don't change. The
-  last-owner rule would then count people, not grants (row 30).
-- Postgres instead of SQLite, locking only the note's row for grant changes. Replicas serve
-  the 30-second polls; writes go to the primary. When the replica is behind the version the app
-  already holds (its `If-None-Match`, or the 412's `current_version`), the read goes to the
-  primary.
-- A reverse proxy for TLS, request size limits and rate limits (row 20).
-- History pages that list versions without their full bodies.
-- A tested container image (row 17), structured logs, metrics and request IDs.
+**Change**
+
+- SQLite to Postgres. Grant changes lock only the note's row (`SELECT ... FOR UPDATE`).
+  Replicas serve the 30-second polls; writes go to the primary, and so does a read when the
+  replica is behind the version the app already holds.
+- Demo tokens to real sign-in. `app/auth.py` checks the identity provider's tokens, and team
+  memberships are copied from it, by a sync job (SCIM) or from the groups in the sign-in token.
+  The queries that decide who can see or edit a note don't change. The last-owner rule then
+  counts people, not grants (row 30).
+
+**Add**
+
+- Search across the notes a user can read, filtered by the same grants as the list: SQLite's
+  FTS5 now, Postgres full-text search later.
+- History pages that list versions with titles and sizes, and fetch one version's body on its
+  own, instead of up to 100 full bodies per page.
+- A reverse proxy for TLS, request size limits and rate limits (row 20); structured logs,
+  metrics and request IDs; a tested container image (row 17).
+
+**Stop**
+
+- Writing a new version for a save that changes nothing (R4 asks for one today). It fills the
+  history with copies.
+- Keeping every version forever. A retention rule, such as every version for 30 days and one
+  a day after that, keeps history useful without unbounded growth.
 
 ## How I built this
 
