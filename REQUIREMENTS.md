@@ -85,8 +85,9 @@ is the highest grant that names them or a team they belong to (owner > editor > 
 - **R17** Every `/v1/` endpoint needs `Authorization: Bearer <token>`. A missing, malformed or
   unknown token gives 401 with `WWW-Authenticate: Bearer` and reveals nothing else. Unknown
   paths (404), wrong methods (405) and a body that isn't valid JSON (422, DECISIONS row 20) are
-  answered before the token check. `/health`, `/docs`, `/docs/oauth2-redirect`, `/redoc` and
-  `/openapi.json` need no token.
+  answered before the token check, and so is a path with a trailing slash (such as
+  `/v1/notes/`), which gets a 307 redirect to the path without it and reveals nothing.
+  `/health`, `/docs`, `/docs/oauth2-redirect`, `/redoc` and `/openapi.json` need no token.
 - **R18** On first start with an empty database the service seeds demo users, teams,
   memberships and tokens. Tokens are stored as SHA-256 digests. The README lists the demo
   tokens, marked as demo. The seed has at least two teams, one user in both teams and one user

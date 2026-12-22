@@ -8,7 +8,8 @@ import pytest
 
 def list_all(client, headers, limit: int) -> list[list[dict]]:
     pages, cursor = [], None
-    while True:
+    # Bounded, so a cursor that never runs out fails the test instead of hanging it.
+    for _ in range(200):
         params = {"limit": limit} if cursor is None else {"limit": limit, "cursor": cursor}
         response = client.get("/v1/notes", params=params, headers=headers)
         assert response.status_code == 200, response.text
@@ -17,6 +18,7 @@ def list_all(client, headers, limit: int) -> list[list[dict]]:
         cursor = body["next_cursor"]
         if cursor is None:
             return pages
+    pytest.fail("cursor never became None after 200 pages")
 
 
 def test_list_holds_only_notes_the_user_can_read(client, headers, make_note):

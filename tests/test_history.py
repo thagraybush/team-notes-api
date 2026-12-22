@@ -85,13 +85,16 @@ def test_history_pages_without_gaps_or_repeats(client, headers, make_note):
     save_versions(client, headers, note["id"], 6)
     url = f"/v1/notes/{note['id']}/versions"
     pages, cursor = [], None
-    while True:
+    # Bounded, so a cursor that never runs out fails the test instead of hanging it.
+    for _ in range(50):
         params = {"limit": 3, **({"cursor": cursor} if cursor else {})}
         page = client.get(url, params=params, headers=headers["ann"]).json()
         pages.append([item["version"] for item in page["items"]])
         cursor = page["next_cursor"]
         if cursor is None:
             break
+    else:
+        pytest.fail("cursor never became None after 50 pages")
     assert pages == [[7, 6, 5], [4, 3, 2], [1]]
 
 
