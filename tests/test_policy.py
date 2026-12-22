@@ -58,6 +58,12 @@ def test_leaves_no_owner(owner_grants, old_role, new_role, expected):
     assert policy.leaves_no_owner(owner_grants, old_role, new_role) is expected
 
 
+def test_action_missing_from_minimum_role_is_denied(monkeypatch):
+    # Deny by default: an action added without a table entry must not be allowed to anyone.
+    monkeypatch.delitem(policy.MINIMUM_ROLE, Action.READ)
+    assert decide("owner", Action.READ) is FORBIDDEN
+
+
 @pytest.mark.parametrize(
     "roles, expected",
     [

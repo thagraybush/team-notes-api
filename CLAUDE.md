@@ -59,7 +59,7 @@ pytest.ini       test paths, and the repo root on the import path so tests impor
 - SQLite: one connection per request, opened with `check_same_thread=False` (FastAPI may run a
   dependency and its route in different threads) and closed afterward. Every connection sets
   `foreign_keys=ON`, `synchronous=FULL` and a busy timeout, because those settings last only
-  for that connection. `journal_mode=WAL` is set once, when the database is created.
+  for that connection. `journal_mode=WAL` is set at startup and stays set in the database file.
 - Routes that touch the database are plain `def`, never `async def`. sqlite3 blocks, so an
   async route waiting on a lock would stall the event loop and every other request.
 - Tests build the app with a fresh temporary database per test (pytest `tmp_path`), never the

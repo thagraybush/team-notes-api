@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
+from app.db import connect
 from app.main import create_app
 
 
@@ -67,3 +68,16 @@ def test_a_delete_survives_a_restart(db_path, headers):
         assert second.get(f"/v1/notes/{note_id}", headers=headers["ann"]).status_code == 404
     deleted_at = one_row(db_path, "SELECT deleted_at FROM notes WHERE id = ?", note_id)
     assert deleted_at[0] is not None
+
+
+def test_a_connection_has_the_durability_and_integrity_settings(client, db_path):
+    # The restart tests reopen the file in the same process, so they can't tell FULL from OFF;
+    # these settings, and R20's durability with them, are pinned here (row 11).
+    with closing(connect(db_path)) as conn:
+        settings = [
+            conn.execute("PRAGMA synchronous").fetchone()[0],
+            conn.execute("PRAGMA foreign_keys").fetchone()[0],
+            conn.execute("PRAGMA journal_mode").fetchone()[0],
+            conn.execute("PRAGMA busy_timeout").fetchone()[0],
+        ]
+    assert settings == [2, 1, "wal", 5000]
