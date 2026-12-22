@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime
 
 import pytest
 
@@ -47,7 +48,7 @@ def test_pages_are_newest_first_with_no_gaps_or_repeats(client, headers, make_no
     ids = [item["id"] for item in items]
     assert len(ids) == len(set(ids))
     assert set(ids) == created
-    keys = [(item["created_at"], item["id"]) for item in items]
+    keys = [(datetime.fromisoformat(item["created_at"]), item["id"]) for item in items]
     assert keys == sorted(keys, reverse=True)
 
 
@@ -84,6 +85,9 @@ def test_note_shared_twice_is_listed_once(client, headers, make_note, grant_team
         {"cursor": "garbage!"},
         {"cursor": base64.urlsafe_b64encode(b'{"a": 1}').decode()},
         {"cursor": base64.urlsafe_b64encode(b'["only-one"]').decode()},
+        # A lone surrogate is valid JSON but can't be encoded to bind in sqlite3.
+        {"cursor": base64.urlsafe_b64encode(b'["\\ud800", "x"]').decode()},
+        {"cursor": base64.urlsafe_b64encode(b'["2026-01-01T00:00:00+00:00", "\\udfff"]').decode()},
         {"cursor": base64.urlsafe_b64encode(b"[" * 1_000).decode()},
         {"cursor": base64.urlsafe_b64encode(b"[" * 10_000).decode()},
         {"cursor": base64.urlsafe_b64encode(b"[" * 190).decode()},

@@ -30,6 +30,22 @@ def forbidden() -> ProblemError:
     return ProblemError(403, "Your role on this note doesn't allow this action.")
 
 
+def precondition_required() -> ProblemError:
+    return ProblemError(
+        428, 'This request needs If-Match with the note\'s current ETag. "*" is not accepted.'
+    )
+
+
+def precondition_failed(current_version: int, current_etag: str) -> ProblemError:
+    # The version and ETag let the app fetch the latest text and merge the user's change.
+    return ProblemError(
+        412,
+        "The note has changed since the version in If-Match. Fetch it, merge and save again.",
+        headers={"ETag": current_etag},
+        current_version=current_version,
+    )
+
+
 def unauthorized() -> ProblemError:
     return ProblemError(
         401, "A valid bearer token is required.", headers={"WWW-Authenticate": "Bearer"}

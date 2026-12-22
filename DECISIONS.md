@@ -25,6 +25,10 @@ One line per decision, newest last.
 | 19 | Which notes a user's list holds | Decided in SQL: any grant to the user or their team lists the note. A policy test pins that every role may read | Passing the readable roles from `app/policy.py` into the query | Filtering per row in Python can't page; passing roles needs a variable-length `IN (...)`, which means building SQL text. If the read rule changes, the test fails and points at the query |
 | 20 | Malformed JSON with no token | 422 comes before the 401: FastAPI parses the body before dependencies run. Valid JSON that fails validation still gets 401 first | Reading the body by hand inside the auth dependency so 401 always wins | The 422 names only fields, never a note, so it reveals nothing. The cost: an anonymous caller's body (up to the size limits) is read and parsed before the refusal; see "At scale" |
 | 21 | Test client warning | Keep `httpx` and the warning "Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead." | Switching to `httpx2` now | It's a new dependency, so the switch waits until it's tested on both CI Pythons and approved |
+| 22 | What `If-Match` accepts | One strong ETag, written as the server writes it (`"3"`). A list, a weak tag (`W/"3"`) or anything malformed never matches: 412 with the current version | RFC 9110 lists of tags | The app sends back the one ETag it was given, and the 412 tells it the current one. Matching a list would need a variable-length match inside the UPDATE |
+| 23 | What `If-None-Match` accepts | RFC 9110 in full: `*`, a list, weak comparison | The same strict match as `If-Match` | A read changes nothing, so a looser match costs nothing, and HTTP clients and caches send these forms |
+| 24 | PATCH body | A field left out keeps its value. `null` is 422, and so is `{}` (R4) | JSON Merge Patch (RFC 7396), where `null` removes a field | Neither field can be removed (a title is required; an empty body is `""`), so `null` could only be a mistake |
+| 25 | Where the write transaction starts | In the route: the role check, the `If-Match` check, the write and the read-back share one `BEGIN IMMEDIATE`. `repo` write functions no longer open their own | Checking the role first, then writing in a transaction | A grant removed or a delete committed between the check and the write can't slip through, and the response shows this save, not a later one |
 
 ## Indexes (R22)
 
@@ -47,3 +51,5 @@ see, so its cost doesn't depend on how many notes exist in total.
   changes queue per note instead of for the whole database.
 - A reverse proxy caps request bodies (for example at 1 MB) and rate-limits anonymous callers,
   so a body is never read in full before the token check refuses it (row 20).
+- A history page carries full bodies, up to 100 × 100 KB. At scale it lists versions with
+  titles and sizes, and one version's body is fetched on its own.
