@@ -204,6 +204,12 @@ def test_editors_and_viewers_cannot_change_any_grant_not_even_their_own(
         put_grant(client, headers["bob"], note["id"], "cat", "editor"),
         drop_grant(client, headers["bob"], note["id"], "cat"),
         put_grant(client, headers["bob"], note["id"], "dan", "viewer"),
+        # Grants that don't exist: still 403, so the answer can't tell anyone which exist.
+        drop_grant(client, headers["bob"], note["id"], "dan"),
+        drop_grant(client, headers["bob"], note["id"], "alpha"),
+        client.delete(
+            f"/v1/notes/{note['id']}/grants/users/{uuid.uuid4()}", headers=headers["bob"]
+        ),
     ):
         assert_problem(response, 403)
     assert grants(client, headers, note["id"]) == before
@@ -280,6 +286,24 @@ def test_the_highest_grant_wins(client, headers, make_note, share):
     assert_problem(edit(3), 403)
     assert drop_grant(client, headers["ann"], note["id"], "beta").status_code == 204
     assert_problem(client.get(url, headers=headers["cat"]), 404)
+
+
+def test_the_highest_of_two_team_grants_wins(client, headers, make_note, share):
+    note = make_note("ann")
+    share(note["id"], "alpha", "viewer")
+    share(note["id"], "beta", "editor")  # bob is in both teams
+    url = f"/v1/notes/{note['id']}"
+
+    def edit(version):
+        return client.patch(
+            url, json={"body": f"v{version + 1}"},
+            headers={**headers["bob"], "If-Match": f'"{version}"'},
+        )
+
+    assert edit(1).status_code == 200
+    assert drop_grant(client, headers["ann"], note["id"], "beta").status_code == 204
+    assert_problem(edit(2), 403)
+    assert client.get(url, headers=headers["bob"]).status_code == 200
 
 
 def test_grant_changes_leave_the_note_version_alone(client, headers, make_note):
